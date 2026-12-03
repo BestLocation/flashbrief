@@ -4,16 +4,28 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
 
+import yaml
 from dotenv import load_dotenv
 
 load_dotenv()
+
+NEWSROOM_FILE = Path(os.getenv("FLASHBRIEF_NEWSROOM", Path(__file__).resolve().parent.parent / "newsroom.yaml"))
+
+
+@lru_cache(maxsize=1)
+def newsroom() -> dict[str, Any]:
+    """The newsroom profile (newsroom.yaml) that tailors prompts and the resident form."""
+    return yaml.safe_load(NEWSROOM_FILE.read_text())
 
 
 @dataclass
 class Settings:
     # Claude
-    model: str = field(default_factory=lambda: os.getenv("FLASHBRIEF_MODEL", "claude-opus-5-5"))
+    model: str = field(default_factory=lambda: os.getenv("FLASHBRIEF_MODEL", "claude-sonnet-5-5"))
     effort: str = field(default_factory=lambda: os.getenv("FLASHBRIEF_EFFORT", "high"))
 
     # Flashpoint MCP server

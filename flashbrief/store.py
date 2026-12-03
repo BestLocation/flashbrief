@@ -102,9 +102,10 @@ class Story:
         raw = self._read("responses.jsonl") or ""
         return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
-    def add_response(self, answers: dict[str, Any], contact: str = "", source: str = "form") -> None:
+    def add_response(self, answers: dict[str, Any], contact: str = "", source: str = "form",
+                     submitted_at: str | None = None) -> None:
         record = {
-            "submitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "submitted_at": submitted_at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": source,
             "answers": answers,
             "contact": contact,  # kept for the reporter only; stripped before Claude sees it
@@ -119,7 +120,8 @@ class Story:
             contact = "; ".join(v for k, v in row.items() if k and _PII_KEY.search(k) and v)
             answers = {k: v for k, v in row.items()
                        if k and not _PII_KEY.search(k) and k.lower() != "timestamp" and v}
-            self.add_response(answers, contact=contact, source="csv")
+            stamp = next((v for k, v in row.items() if k and k.strip().lower() == "timestamp" and v), None)
+            self.add_response(answers, contact=contact, source="csv", submitted_at=stamp)
         return len(rows)
 
     def responses_for_claude(self) -> list[dict[str, Any]]:

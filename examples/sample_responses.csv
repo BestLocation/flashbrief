@@ -1,8 +1,8 @@
-Timestamp,How are you connected to the district?,Which services have you had trouble with?,Have you received any notice from the district about your data?,Have you received suspicious emails or texts since the outage?,What do you most want the paper to find out?,Name,Email (optional)
-2026-12-01 08:12,Parent,"Student portal, lunch payments",No,"Yes, a text saying I owed a lunch balance with a link",Whether my kids' information was stolen,Dana R.,dana@example.com
-2026-12-01 08:40,Parent,Student portal,Only the general closure email,No,When school is reopening and whether it's safe,,
-2026-12-01 09:05,Teacher/staff,"Email, gradebook, payroll login",Told not to log in to anything,"Yes, fake IT password-reset emails",Whether staff direct-deposit info was exposed,Sam T.,555-0142
-2026-12-01 09:31,Parent,Lunch payments,No,No,Why the district hasn't said what happened,,
-2026-12-01 10:02,Student,Canvas and school email,No,"Yes, Instagram DMs saying they have our grades",Whether the posts online are real,,
-2026-12-01 11:15,Resident (no kids in district),None,No,No,How much this will cost taxpayers,,
-2026-12-01 12:20,Parent,"Student portal, bus app",No,"Yes, email pretending to be the district asking to verify my info",What the district is doing to protect families,Lee M.,lee@example.com
+Timestamp,Which town do you live in?,How are you connected to the district?,Which services have you had trouble with?,Have you received any notice from the district about your data?,Have you received suspicious emails or texts since the outage?,What do you most want The Berkshire Eagle to find out?,Name,Email (optional)
+2026-12-01 08:12,Dalton,Parent,"Student portal, lunch payments",No,"Yes, a text saying I owed a lunch balance with a link",Whether my kids' information was stolen,Dana R.,dana@example.com
+2026-12-01 08:40,Dalton,Parent,Student portal,Only the general closure email,No,When school is reopening and whether it's safe,,
+2026-12-01 09:05,Hinsdale,Teacher/staff,"Email, gradebook, payroll login",Told not to log in to anything,"Yes, fake IT password-reset emails",Whether staff direct-deposit info was exposed,Sam T.,555-0142
+2026-12-01 09:31,Windsor,Parent,Lunch payments,No,No,Why the district hasn't said what happened,,
+2026-12-01 10:02,Dalton,Student,Canvas and school email,No,"Yes, Instagram DMs saying they have our grades",Whether the posts online are real,,
+2026-12-01 11:15,Pittsfield,Resident (no kids in district),None,No,No,How much this will cost taxpayers,,
+2026-12-01 12:20,Hinsdale,Parent,"Student portal, bus app",No,"Yes, email pretending to be the district asking to verify my info",What the district is doing to protect families,Lee M.,lee@example.com

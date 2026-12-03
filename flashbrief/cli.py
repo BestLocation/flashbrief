@@ -1,6 +1,6 @@
 """Command-line interface.
 
-    python -m flashbrief.cli new examples/school_district_outage.yaml
+    python -m flashbrief.cli new examples/berkshire_school_outage.yaml
     python -m flashbrief.cli investigate <slug>
     python -m flashbrief.cli questionnaire <slug>
     python -m flashbrief.cli import-responses <slug> responses.csv

@@ -1,0 +1,54 @@
+# Newsroom profile. FlashBrief tailors its prompts, questionnaire, and brief to this.
+# Prototype configuration: not affiliated with or endorsed by The Berkshire Eagle.
+name: The Berkshire Eagle
+coverage_area: Berkshire County, Massachusetts
+region_for_comparisons: Berkshire County, Western Massachusetts, and nearby eastern New York and southern Vermont
+style: AP style; name the town in the first reference; local angle first
+# All 32 Berkshire County municipalities, used for the resident "Which town?" question.
+towns:
+  - Adams
+  - Alford
+  - Becket
+  - Cheshire
+  - Clarksburg
+  - Dalton
+  - Egremont
+  - Florida
+  - Great Barrington
+  - Hancock
+  - Hinsdale
+  - Lanesborough
+  - Lee
+  - Lenox
+  - Monterey
+  - Mount Washington
+  - New Ashford
+  - New Marlborough
+  - North Adams
+  - Otis
+  - Peru
+  - Pittsfield
+  - Richmond
+  - Sandisfield
+  - Savoy
+  - Sheffield
+  - Stockbridge
+  - Tyringham
+  - Washington
+  - West Stockbridge
+  - Williamstown
+  - Windsor
+# Kinds of local institutions whose incidents matter most to readers.
+institution_types:
+  - town and city governments
+  - public school districts and regional school districts
+  - hospitals, health systems, and clinics
+  - colleges
+  - utilities and water departments
+  - banks and credit unions
+  - major local employers and cultural institutions
+# Massachusetts-specific reporting resources, used for leads and the reader service box.
+state_resources:
+  - "Massachusetts data breach notification law (M.G.L. c. 93H): organizations must notify the Attorney General and the Office of Consumer Affairs and Business Regulation (OCABR), which publishes data breach notification reports. Check them for filings by the organization."
+  - "Massachusetts Public Records Law (M.G.L. c. 66, s. 10): request incident-response contracts, insurer communications, and board or select board minutes from public bodies."
+  - "Residents: Massachusetts Attorney General's Office consumer advocacy line, OCABR identity theft guidance, FTC IdentityTheft.gov, and free credit freezes at Equifax, Experian, and TransUnion."

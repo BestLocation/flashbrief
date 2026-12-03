@@ -1,16 +1,19 @@
-# 📰 FlashBrief
+# 📰 FlashBrief for The Berkshire Eagle
 
-**A research desk for local newsrooms covering cyberattacks in their community.**
-It uses Claude to combine Flashpoint threat intelligence with what residents report, and
-turns both into a quick, publication-safe brief.
+**A research desk for The Berkshire Eagle newsroom, for covering cyberattacks in Berkshire County.**
+It uses Claude to combine Flashpoint threat intelligence with what residents in the county's 32 towns
+report, and turns both into a quick, publication-safe brief.
 
 Built for the Flashpoint AI Hackathon (Dec 1–3, 2026) with the **Claude API** and the
 **Flashpoint MCP server**.
 
+> Hackathon prototype, not affiliated with or endorsed by The Berkshire Eagle. The resident form
+> asks people to respond to the Eagle, so get the newsroom's permission before sharing it publicly.
+
 ## The problem
 
-Suppose a school district, hospital or town hall "experiences a network disruption." The local
-paper, often a student paper or a small weekly, has to answer readers' questions fast:
+Suppose a Berkshire County school district, hospital, college or town hall "experiences a network
+disruption." The Eagle has to answer readers' questions fast:
 *Was it ransomware? Is my data out there? What should I do?* Reporters there usually have no
 security background. They can't check a ransomware group's claim, and they have no quick way to
 hear from the residents who were affected. That leaves two bad options: repeat the rumors, or
@@ -42,11 +45,28 @@ publish nothing useful.
 The brief makes no tool calls, so it takes seconds. Regenerate it as new responses arrive. A
 follow-up chat, which can query Flashpoint again, lets the reporter dig further.
 
+## Tailored to the Eagle
+
+All newsroom-specific settings live in [`newsroom.yaml`](newsroom.yaml), so prompts and code stay generic:
+
+- **Coverage area:** all 32 Berkshire County municipalities. Every resident questionnaire starts
+  with "Which town do you live in?", and the brief breaks responses down by town.
+- **Local comparisons:** Flashpoint searches look for similar incidents in Berkshire County,
+  Western Massachusetts and nearby eastern New York and southern Vermont, then the rest of
+  Massachusetts and New England.
+- **Massachusetts leads:** the brief points reporters to breach notices filed with the Attorney
+  General and OCABR under M.G.L. c. 93H, and to public-records requests under M.G.L. c. 66, s. 10.
+- **Reader service box:** points readers to Massachusetts and federal resources (the AG's
+  consumer line, OCABR, IdentityTheft.gov, credit freezes).
+- **House style:** AP style, town named in the first reference, local angle first.
+
+To point FlashBrief at a different paper, edit `newsroom.yaml` or set `FLASHBRIEF_NEWSROOM`.
+
 ## Architecture
 
 ```
                          ┌───────────────────────────────┐
- Reporter ──story──────▶ │ Claude (Opus 5.5) + MCP       │ ◀──tools──▶ Flashpoint MCP server
+ Reporter ──story──────▶ │ Claude (Sonnet 5.5) + MCP       │ ◀──tools──▶ Flashpoint MCP server
                          │  1. investigate → intel.md    │             (read-only threat intel)
  Residents ──form/CSV──▶ │  2. questionnaire (JSON)      │
    (contact details      │  3. brief → brief.md          │
@@ -63,7 +83,7 @@ FlashBrief can connect Claude to Flashpoint in two ways. Set `FLASHPOINT_MCP_MOD
   Flashpoint tool into a Claude tool and lets the SDK's tool runner drive the loop.
 
 Claude details:
-- `claude-opus-5-5` with adaptive thinking and streaming.
+- `claude-sonnet-5-5` with adaptive thinking and streaming. (The hackathon workspace blocks Opus; set `FLASHBRIEF_MODEL` to change the model.)
 - The questionnaire comes back as structured output, validated against a Pydantic model.
 - If a request is declined, server-side refusal fallback (`fallbacks: "default"`) retries it on
   another model so the run still completes. Security topics can occasionally trigger a refusal.
@@ -100,11 +120,11 @@ streamlit run app.py
 **CLI**
 
 ```bash
-python -m flashbrief.cli new examples/school_district_outage.yaml
-python -m flashbrief.cli investigate example-valley-schools-network-outage
-python -m flashbrief.cli questionnaire example-valley-schools-network-outage
-python -m flashbrief.cli import-responses example-valley-schools-network-outage examples/sample_responses.csv
-python -m flashbrief.cli brief example-valley-schools-network-outage
+python -m flashbrief.cli new examples/berkshire_school_outage.yaml
+python -m flashbrief.cli investigate example-valley-regional-schools-network-outage
+python -m flashbrief.cli questionnaire example-valley-regional-schools-network-outage
+python -m flashbrief.cli import-responses example-valley-regional-schools-network-outage examples/sample_responses.csv
+python -m flashbrief.cli brief example-valley-regional-schools-network-outage
 ```
 
 To try the resident and brief steps without Flashpoint access, skip `investigate`. The brief

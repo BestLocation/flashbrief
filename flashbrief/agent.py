@@ -30,7 +30,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel
 
 from . import prompts
-from .config import Settings
+from .config import Settings, newsroom
 
 MCP_SERVER_NAME = "flashpoint"
 MCP_BETA = "mcp-client-2025-11-20"
@@ -99,7 +99,13 @@ class FlashBriefAgent:
         )
         if response.parsed_output is None:
             raise RuntimeError(f"Questionnaire generation failed (stop_reason={response.stop_reason}).")
-        return response.parsed_output
+        q = response.parsed_output
+        # Always ask for the resident's town, so the brief can break responses down by town.
+        town = Question(id="town", text="Which town do you live in?", kind="choice",
+                        options=list(newsroom().get("towns", [])) + ["Outside the coverage area"],
+                        required=True)
+        q.questions = [town] + [x for x in q.questions if x.id != "town"]
+        return q
 
     def brief(self, story: dict[str, Any], intel: str | None, responses: list[dict[str, Any]],
               on_event: EventHandler = _noop) -> AgentResult:
@@ -121,7 +127,7 @@ class FlashBriefAgent:
     def _common_params(self, effort: str | None = None) -> dict[str, Any]:
         return {
             "model": self.settings.model,
-            "system": prompts.SYSTEM_PROMPT,
+            "system": prompts.system_prompt(),
             "thinking": {"type": "adaptive", "display": "summarized"},
             "output_config": {"effort": effort or self.settings.effort},
             # If a safety classifier declines (security topics can trip one), the request

@@ -14,9 +14,13 @@ import streamlit as st
 import yaml
 
 from flashbrief import FlashBriefAgent, Story
+from flashbrief.config import newsroom
 
-st.set_page_config(page_title="FlashBrief", page_icon="📰", layout="wide")
-EXAMPLE = Path(__file__).parent / "examples" / "school_district_outage.yaml"
+NEWSROOM = newsroom()
+st.set_page_config(page_title=f"FlashBrief · {NEWSROOM['name']}", page_icon="📰", layout="wide")
+PROTOTYPE_NOTE = (f"Hackathon prototype built for {NEWSROOM['name']}'s newsroom. "
+                  f"Not affiliated with or endorsed by {NEWSROOM['name']}.")
+EXAMPLE = Path(__file__).parent / "examples" / "berkshire_school_outage.yaml"
 
 
 @st.cache_resource
@@ -61,13 +65,17 @@ def resident_form(story: Story) -> None:
     if not q:
         st.warning("This questionnaire isn't open yet.")
         return
+    st.caption(NEWSROOM["name"].upper())
     st.title(q["title"])
     st.write(q["intro"])
     with st.form("resident"):
         answers = {}
         for question in q["questions"]:
             label = question["text"] + ("" if question["required"] else " (optional)")
-            if question["kind"] == "choice" and question["options"]:
+            if question["kind"] == "choice" and len(question["options"]) > 6:
+                answers[question["text"]] = st.selectbox(label, question["options"], index=None,
+                                                         placeholder="Choose…")
+            elif question["kind"] == "choice" and question["options"]:
                 answers[question["text"]] = st.radio(label, question["options"], index=None)
             else:
                 answers[question["text"]] = st.text_area(label, height=80)
@@ -79,6 +87,7 @@ def resident_form(story: Story) -> None:
             else:
                 story.add_response({k: v for k, v in answers.items() if v}, contact=contact.strip())
                 st.success("Thank you. Your response was sent to the newsroom.")
+    st.caption(PROTOTYPE_NOTE)
 
 
 story_param = st.query_params.get("story")
@@ -113,8 +122,9 @@ with st.sidebar:
             except Exception as e:
                 st.error(f"Could not create story: {e}")
 
-st.title("FlashBrief")
-st.caption("Flashpoint threat intelligence and resident reporting, turned into a quick brief by Claude.")
+st.title(f"FlashBrief for {NEWSROOM['name']}")
+st.caption(f"Cyber incidents in {NEWSROOM['coverage_area']}: Flashpoint threat intelligence and "
+           f"resident reporting, turned into a quick brief by Claude. {PROTOTYPE_NOTE}")
 
 if not choice:
     st.info("Create or select a story in the sidebar. A fictional example is pre-filled.")
