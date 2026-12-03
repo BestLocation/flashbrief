@@ -344,7 +344,8 @@ with tab_check:
             try:
                 with st.spinner("Asking Flashpoint AI for the panel's responses…"):
                     got = fpai.export_synthetic_rows(synth["survey_id"], synth["panel_id"],
-                                                     [x["text"] for x in story.questionnaire()["questions"]])
+                                                     [x["text"] for x in story.questionnaire()["questions"]],
+                                                     run_id=synth.get("run_id"))
                     story.save_synthetic_rows(got)
                 st.rerun()
             except Exception as e:

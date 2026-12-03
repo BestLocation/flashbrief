@@ -198,19 +198,23 @@ async def _pulse(story, questionnaire, towns, n, log) -> dict[str, Any]:
                   "with 3 short example quotes, and any breakdown by town. Plain Markdown. Do not recruit "
                   "or pay for respondents."),
         "survey_id": survey_id, "conversation_id": conv}, log))
-    return {"survey_id": survey_id, "panel_id": panel_id, "job_id": job_id,
+    # The run reports the panel and run that actually hold the responses; use those, not the
+    # id returned when the panel was created (they can differ).
+    return {"survey_id": survey_id, "panel_id": _find(run, "panel_id") or panel_id, "job_id": job_id,
+            "run_id": _find(run, "run_id"),
             "calls": [c for c in CALLS[first_call:] if c["detail"] != "status" or not c["cached"]],
             "demographics": demo_texts, "summary": _find(summary, "final_text") or json.dumps(summary)[:4000]}
 
 
 def export_synthetic_rows(survey_id: str, panel_id: str, questions: list[str],
-                          log: Log = print) -> list[dict[str, str]]:
+                          log: Log = print, run_id: str | None = None) -> list[dict[str, str]]:
     """Respondent-level synthetic answers (one dict per persona), needed for calibration.
 
     One paid tool_survey call (about $0.50). Cached, so it is only paid once per survey and panel.
     """
     from .calibrate import parse_csv_rows
-    brief = (f"For survey {survey_id}, return every response from the SYNTHETIC panel {panel_id} as a single "
+    scope = f"panel_id={panel_id}" + (f", run_id={run_id}" if run_id else "")
+    brief = (f"For survey {survey_id}, return every response from the SYNTHETIC panel run ({scope}) as a single "
              "CSV inside one code block: one row per respondent, one column per question, using exactly "
              "these question texts as the header row, in this order:\n" + "\n".join(questions) +
              "\nReturn only the code block, no analysis. Do not recruit or pay for respondents.")
