@@ -436,6 +436,6 @@ with tab_brief:
         if question := st.chat_input("e.g. Which towns should we send a reporter to first?"):
             st.chat_message("user").markdown(question)
             with st.chat_message("assistant"):
-                result = live(lambda cb: agent.ask(question, history, on_event=cb))
+                result = live(lambda cb: agent.ask(question, history, on_event=cb, synthetic=story.synthetic()))
                 st.markdown(result.text)
             st.session_state[key] = result.history

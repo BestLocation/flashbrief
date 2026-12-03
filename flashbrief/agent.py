@@ -24,6 +24,7 @@ from typing import Any, Callable, Literal
 
 import anthropic
 import httpx2
+from anthropic import beta_tool
 from anthropic.lib.tools.mcp import async_mcp_tool
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -115,10 +116,72 @@ class FlashBriefAgent:
         return self._stream(messages, on_event, use_mcp=False, effort="medium")
 
     def ask(self, question: str, history: list[dict[str, Any]],
-            on_event: EventHandler = _noop) -> AgentResult:
-        """Follow-up question about the current brief (no live tools: Flashpoint AI calls are paid)."""
+            on_event: EventHandler = _noop, synthetic: dict[str, Any] | None = None) -> AgentResult:
+        """Follow-up question about the current brief. Claude may query the Flashpoint AI MCP
+        server itself; calls go through fpai.call_tool, so they share the app's spend caps,
+        cache, and activity log."""
+        from . import fpai  # imported lazily: needs the wallet env vars
+
+        def log(msg: str) -> None:
+            on_event("status", msg)
+
+        def run(name: str, args: dict[str, Any]) -> str:
+            on_event("tool", f"{name} {args.get('location', '')}".strip())
+            try:
+                return asyncio.run(fpai.call_tool(name, args, log))[:12000]
+            except Exception as e:  # spend cap, network, server error: tell Claude, don't crash
+                return f"Flashpoint AI call failed: {e}"
+
+        @beta_tool
+        def flashpoint_demographics(location: str) -> str:
+            """Census demographics (population, age, income, education, race) for a place, from the
+            Flashpoint AI MCP server. Costs $0.05 per call. Use for town-level context.
+
+            Args:
+                location: A place name, e.g. "North Adams, MA".
+            """
+            return run("demographics", {"location": location})
+
+        tools = [flashpoint_demographics]
+        survey_id = (synthetic or {}).get("survey_id")
+        if survey_id:
+            @beta_tool
+            def flashpoint_survey_results(request: str) -> str:
+                """Ask the Flashpoint AI survey agent about this story's survey and its SYNTHETIC panel
+                results (crosstabs, breakdowns, open-end themes). Costs $0.50 per call. Results describe
+                AI personas, not real residents.
+
+                Args:
+                    request: The analysis wanted, e.g. "crosstab Q3 by town".
+                """
+                return run("tool_survey", {"survey_id": survey_id,
+                                           "brief": request + " Analysis only; do not edit, publish or recruit."})
+            tools.append(flashpoint_survey_results)
+
+        system_note = (
+            "\n\nIn this follow-up chat you can call Flashpoint AI tools. Each call costs real money, "
+            "so call one only when the brief cannot answer the question, at most 2 per question. "
+            "Say which Flashpoint data you used. Synthetic panel results are AI personas, never real residents.")
+        params = self._common_params(effort="medium")
+        params["system"] += system_note
         messages = list(history) + [{"role": "user", "content": question}]
-        return self._stream(messages, on_event, use_mcp=False, effort="medium")
+
+        on_event("status", "Claude is reading the brief; it can query Flashpoint AI if needed…")
+        tool_calls: list[str] = []
+        final = None
+        runner = self.client.beta.messages.tool_runner(
+            max_tokens=16000, betas=[FALLBACK_BETA], tools=tools, messages=messages,
+            max_iterations=4, **params)
+        for message in runner:
+            for block in message.content:
+                if block.type == "tool_use":
+                    tool_calls.append(block.name)
+            final = message
+
+        text = "".join(b.text for b in final.content if b.type == "text") if final else ""
+        on_event("text", text)
+        history_out = messages + [{"role": "assistant", "content": text}]
+        return self._finish(final, text, tool_calls, history_out)
 
     # ---------------------------------------------------------------- shared
 
