@@ -20,7 +20,7 @@ NEWSROOM = newsroom()
 st.set_page_config(page_title=f"FlashBrief · {NEWSROOM['name']}", page_icon="📰", layout="wide")
 PROTOTYPE_NOTE = (f"Hackathon prototype built for {NEWSROOM['name']}'s newsroom. "
                   f"Not affiliated with or endorsed by {NEWSROOM['name']}.")
-EXAMPLE = Path(__file__).parent / "examples" / "berkshire_school_outage.yaml"
+EXAMPLE = Path(__file__).parent / "examples" / "winter_heating_costs.yaml"
 
 
 @st.cache_resource
@@ -123,8 +123,9 @@ with st.sidebar:
                 st.error(f"Could not create story: {e}")
 
 st.title(f"FlashBrief for {NEWSROOM['name']}")
-st.caption(f"Cyber incidents in {NEWSROOM['coverage_area']}: Flashpoint threat intelligence and "
-           f"resident reporting, turned into a quick brief by Claude. {PROTOTYPE_NOTE}")
+st.caption(f"Audience research for local stories in {NEWSROOM['coverage_area']}: Census data, a synthetic "
+           f"panel and real resident responses (Flashpoint AI), turned into a quick brief by Claude. "
+           f"{PROTOTYPE_NOTE}")
 
 if not choice:
     st.info("Create or select a story in the sidebar. A fictional example is pre-filled.")
@@ -137,16 +138,29 @@ agent = get_agent()
 st.subheader(details.get("title", choice))
 st.write(details.get("summary", ""))
 
-tab_intel, tab_res, tab_brief = st.tabs(["1 · Flashpoint intel", "2 · Residents", "3 · Brief"])
+tab_intel, tab_res, tab_brief = st.tabs(["1 · Early read (synthetic)", "2 · Residents", "3 · Brief"])
 
 with tab_intel:
-    st.write("Claude searches Flashpoint for ransomware claims, illicit-community chatter, "
-             "leaked credentials and threat-actor background on this incident.")
-    if st.button("Run Flashpoint investigation", type="primary"):
-        result = live(lambda cb: agent.investigate(details, on_event=cb))
-        story.save_intel(result.text)
-    if intel := story.intel():
-        st.markdown(intel)
+    st.warning("Synthetic panel: AI-generated personas modeled on Census data. This is an early "
+               "read to test the questions, **not real residents**.")
+    q0 = story.questionnaire()
+    towns = st.text_input("Towns for Census data", "Pittsfield, North Adams, Great Barrington")
+    st.caption("Flashpoint AI calls are paid in USDC from a capped wallet "
+               f"(${os.getenv('FLASHBRIEF_BUDGET_USD', '0')} total, "
+               f"${os.getenv('FLASHBRIEF_MAX_CALL_USD', '0')} per call). Needs a questionnaire (tab 2).")
+    if st.button("Run Census + synthetic panel", type="primary", disabled=not q0):
+        from flashbrief import fpai
+        with st.status("Running on Flashpoint AI (a few minutes)…", expanded=True) as status:
+            data = fpai.synthetic_pulse(details, q0, [t.strip() for t in towns.split(",") if t.strip()],
+                                        log=lambda m: st.write(m))
+            story.save_synthetic(data)
+            status.update(label=f"Done. Spent ${fpai.LEDGER.spent_usd:.2f} this session.", state="complete")
+    if synth := story.synthetic():
+        st.markdown(synth["summary"])
+        with st.expander("Census demographics"):
+            for loc, txt in synth.get("demographics", {}).items():
+                st.markdown(f"**{loc}**")
+                st.code(txt[:3000])
 
 with tab_res:
     q = story.questionnaire()
@@ -177,10 +191,11 @@ with tab_res:
                           for i, r in enumerate(responses, 1)], use_container_width=True)
 
 with tab_brief:
-    have = f"{'✅' if story.intel() else '⚠️ no'} Flashpoint intel · {len(story.responses())} resident responses"
+    have = f"{'✅' if story.synthetic() else '⚠️ no'} synthetic early read · {len(story.responses())} resident responses"
     st.write(have)
     if st.button("Generate brief", type="primary"):
-        result = live(lambda cb: agent.brief(details, story.intel(), story.responses_for_claude(), on_event=cb))
+        result = live(lambda cb: agent.brief(details, story.intel(), story.responses_for_claude(),
+                                             on_event=cb, synthetic=story.synthetic()))
         story.save_brief(result.text)
         st.session_state[f"history:{story.slug}"] = result.history
     if brief := story.brief():

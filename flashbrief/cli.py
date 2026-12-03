@@ -53,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
                         ("questionnaire", "draft a resident questionnaire"),
                         ("brief", "write the reporter's brief")]:
         sub.add_parser(name, help=help_).add_argument("slug")
+    p = sub.add_parser("pulse", help="Census demographics + synthetic panel via Flashpoint AI (paid, capped)")
+    p.add_argument("slug")
+    p.add_argument("--towns", default="Pittsfield,North Adams,Great Barrington",
+                   help="comma-separated towns to pull Census data for")
+    p.add_argument("--respondents", type=int, default=20)
     p = sub.add_parser("import-responses", help="import resident responses from a CSV export")
     p.add_argument("slug")
     p.add_argument("csv", type=Path)
@@ -77,6 +82,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Imported {n} responses ({len(story.responses())} total).")
         return 0
 
+    if args.cmd == "pulse":
+        from . import fpai
+        q = story.questionnaire()
+        if not q:
+            raise SystemExit("Run `questionnaire` first so there is a survey to build.")
+        result = fpai.synthetic_pulse(story.details(), q, [t.strip() for t in args.towns.split(",")],
+                                      args.respondents, log=lambda m: print(f"[{m}]", file=sys.stderr))
+        story.save_synthetic(result)
+        print(result["summary"])
+        print(f"\n[synthetic panel saved; Flashpoint AI spend ${fpai.LEDGER.spent_usd:.2f}]", file=sys.stderr)
+        return 0
+
     agent = FlashBriefAgent()
     if args.cmd == "investigate":
         result = agent.investigate(story.details(), on_event=on_event)
@@ -91,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             opts = f"  [{' / '.join(question.options)}]" if question.options else ""
             print(f"{i}. {question.text}{opts}")
     elif args.cmd == "brief":
-        result = agent.brief(story.details(), story.intel(), story.responses_for_claude(), on_event=on_event)
+        result = agent.brief(story.details(), story.intel(), story.responses_for_claude(), on_event=on_event,
+                             synthetic=story.synthetic())
         story.save_brief(result.text)
         print(f"\n\n[saved {story.dir / 'brief.md'}]", file=sys.stderr)
     return 0

@@ -1,0 +1,170 @@
+"""Direct, budget-capped calls to the Flashpoint AI tools FlashBrief needs.
+
+* ``demographics``  Census data for a town.
+* ``tool_survey``   builds a survey from our questionnaire (a long-running agent).
+* ``panel``         runs a synthetic panel through the survey, polled until done.
+
+Every paid call goes through ``PayingAsyncClient``, so the per-call and total USD caps
+in .env always apply. Results are cached on disk so a rerun does not pay twice.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Callable
+
+from dotenv import load_dotenv
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from .flashpoint_ai import MCP_URL, PayingAsyncClient, SpendLedger, wallet_login
+
+load_dotenv()
+CACHE = Path(__file__).resolve().parent.parent / "stories" / ".fpai_cache"
+
+# One process-wide ledger, so the $ cap covers every call made while the app runs.
+LEDGER = SpendLedger(budget_usd=float(os.getenv("FLASHBRIEF_BUDGET_USD", "0")))
+MAX_CALL_USD = float(os.getenv("FLASHBRIEF_MAX_CALL_USD", "0"))
+
+Log = Callable[[str], None]
+
+
+def _text(result: Any) -> str:
+    return "\n".join(getattr(c, "text", "") for c in result.content).strip()
+
+
+def _cache_path(name: str, args: dict[str, Any]) -> Path:
+    key = hashlib.sha256(json.dumps([name, args], sort_keys=True).encode()).hexdigest()[:24]
+    return CACHE / f"{name}-{key}.json"
+
+
+async def call_tool(name: str, args: dict[str, Any], log: Log = print, use_cache: bool = True,
+                    timeout: float = 900) -> str:
+    path = _cache_path(name, args)
+    if use_cache and path.exists():
+        log(f"{name}: cached")
+        return json.loads(path.read_text(encoding="utf-8"))["text"]
+
+    key = os.environ["FLASHPOINT_WALLET_PRIVATE_KEY"]
+    _, token = wallet_login(key)
+    before = LEDGER.spent_usd
+    async with PayingAsyncClient(key, LEDGER, MAX_CALL_USD, headers={"Authorization": f"Bearer {token}"},
+                                 timeout=timeout) as http:
+        async with streamable_http_client(MCP_URL, http_client=http) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(name, args)
+    text = _text(result)
+    if result.is_error:
+        raise RuntimeError(f"Flashpoint AI {name} failed: {text[:500]}")
+    log(f"{name}: ok (${LEDGER.spent_usd - before:.2f}; ${LEDGER.spent_usd:.2f} of ${LEDGER.budget_usd:.2f} used)")
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"text": text}), encoding="utf-8")
+    return text
+
+
+def demographics(location: str, log: Log = print) -> str:
+    return asyncio.run(call_tool("demographics", {"location": location}, log))
+
+
+# ----------------------------------------------------------------- the pulse pipeline
+
+def _find(obj: Any, key: str) -> Any:
+    """First value for `key` anywhere in a nested JSON structure."""
+    if isinstance(obj, dict):
+        if obj.get(key):
+            return obj[key]
+        for v in obj.values():
+            r = _find(v, key)
+            if r:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find(v, key)
+            if r:
+                return r
+    return None
+
+
+def _json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+
+
+def _questionnaire_brief(q: dict[str, Any]) -> str:
+    lines = [f"Title: {q['title']}", f"Intro: {q['intro']}", "Questions, in this order:"]
+    for i, x in enumerate(q["questions"], 1):
+        opts = f" Options: {' | '.join(x['options'])}" if x.get("options") else " (open text)"
+        lines.append(f"{i}. [{x['kind']}] {x['text']}{opts}")
+    return ("Build a survey with exactly these questions. Do not recruit or pay for any "
+            "respondents.\n" + "\n".join(lines))
+
+
+def synthetic_pulse(story: dict[str, Any], questionnaire: dict[str, Any], towns: list[str],
+                    num_respondents: int = 20, log: Log = print) -> dict[str, Any]:
+    """Demographics -> survey -> synthetic panel run -> results summary. Returns a dict."""
+    return asyncio.run(_pulse(story, questionnaire, towns, num_respondents, log))
+
+
+async def _pulse(story, questionnaire, towns, n, log) -> dict[str, Any]:
+    state_towns = [f"{t}, Massachusetts" for t in towns]
+    demo_texts = {}
+    for loc in state_towns:
+        log(f"Census demographics for {loc}")
+        demo_texts[loc] = await call_tool("demographics", {"location": loc}, log)
+    context = "\n\n".join(f"{loc}: {txt[:1500]}" for loc, txt in demo_texts.items())
+
+    log("Building the survey")
+    built = _json(await call_tool("tool_survey", {"brief": _questionnaire_brief(questionnaire)}, log))
+    survey_id, conv = _find(built, "survey_id"), _find(built, "conversation_id")
+    if not survey_id:
+        raise RuntimeError("Flashpoint did not return a survey_id.")
+
+    log(f"Creating a synthetic panel of {n}")
+    created = _json(await call_tool("panel", {
+        "action": "create", "name": f"FlashBrief: {story['title']}"[:80], "num_respondents": n,
+        "research_objective": story.get("summary", story["title"]).strip(),
+        "context": context[:6000]}, log))
+    panel_id = _find(created, "panel_id")
+    if not panel_id:
+        raise RuntimeError(f"Panel create returned no panel_id: {json.dumps(created)[:300]}")
+
+    log("Running the panel through the survey")
+    run_args = {"action": "run", "panel_id": panel_id, "survey_id": survey_id}
+    try:
+        run = _json(await call_tool("panel", run_args, log))
+    except RuntimeError as e:  # survey may need publishing first
+        log(f"Run refused ({str(e)[:120]}); publishing the survey and retrying")
+        await call_tool("tool_survey", {"brief": "Yes, publish as-is. Do not recruit paid respondents.",
+                                        "survey_id": survey_id, "conversation_id": conv}, log, use_cache=False)
+        run = _json(await call_tool("panel", run_args, log, use_cache=False))
+    job_id = _find(run, "job_id")
+    state = run.get("status") if not job_id else None  # small runs finish inside the call itself
+    if not job_id and state != "completed":
+        raise RuntimeError(f"Panel run returned no job_id: {json.dumps(run)[:300]}")
+
+    for _ in range(40 if job_id else 0):  # about 20 minutes
+        status = _json(await call_tool("panel", {"action": "status", "job_id": job_id}, log, use_cache=False))
+        state = _find(status, "status")
+        log(f"Panel job {state}: {_find(status, 'message') or ''}")
+        if state in ("completed", "failed", "interrupted"):
+            break
+        await asyncio.sleep(30)
+    if state != "completed":
+        raise RuntimeError(f"Panel run ended as {state}.")
+
+    log("Summarizing the synthetic responses")
+    summary = _json(await call_tool("tool_survey", {
+        "brief": ("Summarize the results from the synthetic panel run on this survey: respondent count, "
+                  "a frequency table for each choice question, the main themes in the open-ended answers "
+                  "with 3 short example quotes, and any breakdown by town. Plain Markdown. Do not recruit "
+                  "or pay for respondents."),
+        "survey_id": survey_id, "conversation_id": conv}, log))
+    return {"survey_id": survey_id, "panel_id": panel_id, "job_id": job_id,
+            "demographics": demo_texts, "summary": _find(summary, "final_text") or json.dumps(summary)[:4000]}

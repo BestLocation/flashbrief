@@ -108,19 +108,16 @@ class FlashBriefAgent:
         return q
 
     def brief(self, story: dict[str, Any], intel: str | None, responses: list[dict[str, Any]],
-              on_event: EventHandler = _noop) -> AgentResult:
-        """Combine Flashpoint intel and resident responses into a reporter's brief."""
-        messages = [{"role": "user", "content": prompts.brief_prompt(story, intel, responses)}]
+              on_event: EventHandler = _noop, synthetic: dict[str, Any] | None = None) -> AgentResult:
+        """Combine intel, Census/synthetic panel and resident responses into a reporter's brief."""
+        messages = [{"role": "user", "content": prompts.brief_prompt(story, intel, responses, synthetic)}]
         return self._stream(messages, on_event, use_mcp=False, effort="medium")
 
     def ask(self, question: str, history: list[dict[str, Any]],
             on_event: EventHandler = _noop) -> AgentResult:
-        """Follow-up question about the story, with Flashpoint tools available."""
-        self.settings.validate()
+        """Follow-up question about the current brief (no live tools: Flashpoint AI calls are paid)."""
         messages = list(history) + [{"role": "user", "content": question}]
-        if self.settings.mcp_mode == "local":
-            return asyncio.run(self._run_local(messages, on_event))
-        return self._stream(messages, on_event, use_mcp=True)
+        return self._stream(messages, on_event, use_mcp=False, effort="medium")
 
     # ---------------------------------------------------------------- shared
 

@@ -90,6 +90,14 @@ class Story:
     def save_brief(self, text: str) -> None:
         (self.dir / "brief.md").write_text(text + "\n")
 
+    def synthetic(self) -> dict[str, Any] | None:
+        """Flashpoint AI demographics + synthetic panel results. Never real residents."""
+        raw = self._read("synthetic.json")
+        return json.loads(raw) if raw else None
+
+    def save_synthetic(self, data: dict[str, Any]) -> None:
+        (self.dir / "synthetic.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
     def questionnaire(self) -> dict[str, Any] | None:
         raw = self._read("questionnaire.json")
         return json.loads(raw) if raw else None
