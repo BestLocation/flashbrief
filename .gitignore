@@ -4,5 +4,5 @@ __pycache__/
 *.pyc
 .DS_Store
 .streamlit/secrets.toml
-briefs/
-brief.md
+# Story data holds resident responses and contact details. Never commit it.
+stories/

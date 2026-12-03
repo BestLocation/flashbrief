@@ -1,29 +1,36 @@
 """The FlashBrief agent: Claude + the Flashpoint MCP server.
 
-There are two ways to wire Flashpoint's MCP tools into Claude:
+Three newsroom tasks:
 
-* ``connector`` (default): Claude API's MCP connector. Anthropic's servers open the
-  MCP connection and run the tool calls inside a single Messages API request, so the
-  whole agent loop is server-side. The MCP URL must be reachable from the internet.
-* ``local``: this process opens the MCP connection itself (streamable HTTP), converts
-  the MCP tools to Claude tools, and drives the loop with the SDK's tool runner. Use it
-  when the MCP endpoint is only reachable from your network or needs custom headers.
+* ``investigate``   Claude queries Flashpoint over MCP and writes intel notes on the incident.
+* ``questionnaire`` Claude drafts a resident questionnaire (structured output, no tools).
+* ``brief``         Claude combines the intel and resident responses into a reporter's brief
+                    (no tools, so it is fast and can be rerun as responses come in).
+
+There are two ways to connect Flashpoint's MCP tools to Claude:
+
+* ``connector`` (default): the Claude API's MCP connector. Anthropic's servers open the
+  MCP connection and run the tool calls inside one Messages API request. The MCP URL
+  must be reachable from the internet.
+* ``local``: this process opens the MCP connection itself (streamable HTTP), converts the
+  MCP tools to Claude tools, and drives the loop with the SDK's tool runner.
 """
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import anthropic
 import httpx2
 from anthropic.lib.tools.mcp import async_mcp_tool
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel
 
+from . import prompts
 from .config import Settings
-from .prompts import SYSTEM_PROMPT, build_brief_prompt
 
 MCP_SERVER_NAME = "flashpoint"
 MCP_BETA = "mcp-client-2025-11-20"
@@ -34,8 +41,24 @@ MAX_PAUSE_CONTINUATIONS = 8
 EventHandler = Callable[[str, str], None]
 
 
-def _noop(kind: str, payload: str) -> None:  # pragma: no cover - default handler
+def _noop(kind: str, payload: str) -> None:
     pass
+
+
+# ----------------------------------------------------------------- data types
+
+class Question(BaseModel):
+    id: str
+    text: str
+    kind: Literal["text", "choice"]
+    options: list[str]
+    required: bool
+
+
+class Questionnaire(BaseModel):
+    title: str
+    intro: str
+    questions: list[Question]
 
 
 @dataclass
@@ -47,65 +70,89 @@ class AgentResult:
     history: list[dict[str, Any]] = field(default_factory=list)
 
 
+# ----------------------------------------------------------------- agent
+
 class FlashBriefAgent:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or Settings()
-        self.settings.validate()
         self.client = anthropic.Anthropic()
         self.aclient = anthropic.AsyncAnthropic()
 
-    # ------------------------------------------------------------------ public API
+    # ---------------------------------------------------------------- tasks
 
-    def brief(self, profile: dict[str, Any], lookback_days: int = 30,
-              on_event: EventHandler = _noop) -> AgentResult:
-        """Investigate an organization and return a Markdown threat brief."""
-        messages = [{"role": "user", "content": build_brief_prompt(profile, lookback_days)}]
-        return self.run(messages, on_event)
-
-    def ask(self, question: str, history: list[dict[str, Any]] | None = None,
-            on_event: EventHandler = _noop) -> AgentResult:
-        """Ask a free-form question, optionally continuing an earlier conversation."""
-        messages = list(history or []) + [{"role": "user", "content": question}]
-        return self.run(messages, on_event)
-
-    def run(self, messages: list[dict[str, Any]], on_event: EventHandler = _noop) -> AgentResult:
+    def investigate(self, story: dict[str, Any], on_event: EventHandler = _noop) -> AgentResult:
+        """Query Flashpoint about the incident and return Markdown intel notes."""
+        self.settings.validate()
+        messages = [{"role": "user", "content": prompts.investigate_prompt(story)}]
         if self.settings.mcp_mode == "local":
             return asyncio.run(self._run_local(messages, on_event))
-        return self._run_connector(messages, on_event)
+        return self._stream(messages, on_event, use_mcp=True)
 
-    # ------------------------------------------------------------- shared settings
+    def questionnaire(self, story: dict[str, Any]) -> Questionnaire:
+        """Draft a resident questionnaire for the story."""
+        response = self.client.beta.messages.parse(
+            max_tokens=16000,
+            betas=[FALLBACK_BETA],
+            messages=[{"role": "user", "content": prompts.questionnaire_prompt(story)}],
+            output_format=Questionnaire,
+            **self._common_params(effort="medium"),
+        )
+        if response.parsed_output is None:
+            raise RuntimeError(f"Questionnaire generation failed (stop_reason={response.stop_reason}).")
+        return response.parsed_output
 
-    def _common_params(self) -> dict[str, Any]:
+    def brief(self, story: dict[str, Any], intel: str | None, responses: list[dict[str, Any]],
+              on_event: EventHandler = _noop) -> AgentResult:
+        """Combine Flashpoint intel and resident responses into a reporter's brief."""
+        messages = [{"role": "user", "content": prompts.brief_prompt(story, intel, responses)}]
+        return self._stream(messages, on_event, use_mcp=False, effort="medium")
+
+    def ask(self, question: str, history: list[dict[str, Any]],
+            on_event: EventHandler = _noop) -> AgentResult:
+        """Follow-up question about the story, with Flashpoint tools available."""
+        self.settings.validate()
+        messages = list(history) + [{"role": "user", "content": question}]
+        if self.settings.mcp_mode == "local":
+            return asyncio.run(self._run_local(messages, on_event))
+        return self._stream(messages, on_event, use_mcp=True)
+
+    # ---------------------------------------------------------------- shared
+
+    def _common_params(self, effort: str | None = None) -> dict[str, Any]:
         return {
             "model": self.settings.model,
-            "system": SYSTEM_PROMPT,
+            "system": prompts.SYSTEM_PROMPT,
             "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": self.settings.effort},
-            # If a safety classifier declines, re-run on a fallback model automatically.
+            "output_config": {"effort": effort or self.settings.effort},
+            # If a safety classifier declines (security topics can trip one), the request
+            # is re-run on a fallback model instead of failing.
             "fallbacks": "default",
         }
 
-    # ------------------------------------------------------- mode 1: MCP connector
+    # ------------------------------------------- streaming (MCP connector or no tools)
 
-    def _run_connector(self, messages: list[dict[str, Any]], on_event: EventHandler) -> AgentResult:
-        server: dict[str, Any] = {"type": "url", "url": self.settings.mcp_url, "name": MCP_SERVER_NAME}
-        if self.settings.mcp_token:
-            server["authorization_token"] = self.settings.mcp_token
+    def _stream(self, messages: list[dict[str, Any]], on_event: EventHandler,
+                use_mcp: bool, effort: str | None = None) -> AgentResult:
+        extra: dict[str, Any] = {"betas": [FALLBACK_BETA]}
+        if use_mcp:
+            server: dict[str, Any] = {"type": "url", "url": self.settings.mcp_url, "name": MCP_SERVER_NAME}
+            if self.settings.mcp_token:
+                server["authorization_token"] = self.settings.mcp_token
+            extra = {
+                "betas": [MCP_BETA, FALLBACK_BETA],
+                "mcp_servers": [server],
+                "tools": [{"type": "mcp_toolset", "mcp_server_name": MCP_SERVER_NAME}],
+            }
+            on_event("status", "Connecting Claude to the Flashpoint MCP server…")
 
         messages = list(messages)
         text_parts: list[str] = []
         tool_calls: list[str] = []
         final = None
 
-        on_event("status", "Connecting Claude to the Flashpoint MCP server…")
         for _ in range(MAX_PAUSE_CONTINUATIONS):
             with self.client.beta.messages.stream(
-                max_tokens=64000,
-                betas=[MCP_BETA, FALLBACK_BETA],
-                mcp_servers=[server],
-                tools=[{"type": "mcp_toolset", "mcp_server_name": MCP_SERVER_NAME}],
-                messages=messages,
-                **self._common_params(),
+                max_tokens=64000, messages=messages, **extra, **self._common_params(effort)
             ) as stream:
                 for event in stream:
                     self._handle_stream_event(event, on_event, tool_calls)
@@ -139,7 +186,7 @@ class FlashBriefAgent:
             elif delta.type == "thinking_delta":
                 on_event("thinking", delta.thinking)
 
-    # ------------------------------------------------- mode 2: local MCP client
+    # ------------------------------------------------- local MCP client mode
 
     async def _run_local(self, messages: list[dict[str, Any]], on_event: EventHandler) -> AgentResult:
         headers = {}
@@ -180,7 +227,7 @@ class FlashBriefAgent:
         history = list(messages) + [{"role": "assistant", "content": text}]
         return self._finish(final, text, tool_calls, history)
 
-    # ------------------------------------------------------------------ helpers
+    # ---------------------------------------------------------------- helpers
 
     @staticmethod
     def _finish(final: Any, text: str, tool_calls: list[str], history: list[dict[str, Any]]) -> AgentResult:
@@ -191,10 +238,5 @@ class FlashBriefAgent:
             text = (text + "\n\n" if text else "") + f"_Claude declined to complete this request ({reason})._"
         elif stop == "max_tokens":
             text += "\n\n_Output was cut off at the token limit._"
-        return AgentResult(
-            text=text.strip(),
-            tool_calls=tool_calls,
-            stop_reason=stop,
-            model=getattr(final, "model", None),
-            history=history,
-        )
+        return AgentResult(text=text.strip(), tool_calls=tool_calls, stop_reason=stop,
+                           model=getattr(final, "model", None), history=history)

@@ -1,62 +1,72 @@
-# ⚡ FlashBrief
+# 📰 FlashBrief
 
-**Flashpoint threat intelligence, turned into a plain-English action plan by Claude.**
+**A research desk for local newsrooms covering cyberattacks in their community.**
+It uses Claude to combine Flashpoint threat intelligence with what residents report, and
+turns both into a quick, publication-safe brief.
 
-Built for the Flashpoint AI Hackathon (Dec 1–3, 2026).
+Built for the Flashpoint AI Hackathon (Dec 1–3, 2026) with the **Claude API** and the
+**Flashpoint MCP server**.
 
 ## The problem
 
-Schools, nonprofits, clinics and small businesses get hit by ransomware and credential theft
-just like large enterprises do, but they rarely have a security analyst. Their IT generalists
-don't have time to search threat-intel feeds, work out which findings apply to them, and turn
-those into a to-do list.
+Suppose a school district, hospital or town hall "experiences a network disruption." The local
+paper, often a student paper or a small weekly, has to answer readers' questions fast:
+*Was it ransomware? Is my data out there? What should I do?* Reporters there usually have no
+security background. They can't check a ransomware group's claim, and they have no quick way to
+hear from the residents who were affected. That leaves two bad options: repeat the rumors, or
+publish nothing useful.
 
 ## What FlashBrief does
 
-You describe your organization: its domains, sector, region and technology stack. FlashBrief then
-uses Claude as an analyst. Claude queries Flashpoint's intelligence through the **Flashpoint MCP
-server** and writes a prioritized brief covering:
+1. **Flashpoint intel.** Claude queries Flashpoint through MCP for:
+   - ransomware and extortion claims naming the organization
+   - chatter about the organization in illicit communities
+   - leaked credentials for its domains (reported as counts only)
+   - the threat actor's track record
+   - comparable recent incidents
 
-- **Bottom line:** how worried to be, and the single most important action
-- **Findings table:** severity, evidence from Flashpoint, and why each finding matters
-- **Action plan:** steps for today, this week and this month, each with an owner and a way to verify it
-- **Watch list:** CVEs, indicators and threat actors worth monitoring
-- **Coverage notes:** which datasets were queried and where the gaps are
+   Every finding is labeled **Confirmed**, **Claimed** or **Context**, with the dataset and date it came from.
+2. **Ask residents.** Claude drafts a short, neutral questionnaire. FlashBrief hosts it as a form you
+   can share by link, or you can import responses from a Google Forms CSV. Contact details stay
+   with the newsroom and are never sent to Claude.
+3. **Quick brief.** Claude combines the intel and the resident responses into a brief a reporter can
+   use right away:
+   - **The story in 30 seconds:** what happened, what's confirmed, what's unknown
+   - **Confirmed vs. claimed:** a table with a source for every claim
+   - **What residents are telling us:** themes with counts and anonymized quotes
+   - **Leads to chase:** including residents who agreed to talk
+   - **Questions for officials**
+   - **Reader service box:** what affected residents should do now
+   - **Ethics and legal flags:** no leaked data, careful attribution, minors
 
-After the brief, you can ask follow-up questions such as "walk me through rotating the leaked
-accounts" or "is this CVE actually being exploited?" Claude keeps the full investigation context.
-
-Claude checks these Flashpoint datasets:
-
-| Question | Flashpoint data |
-|---|---|
-| Are our accounts already stolen? | Compromised credentials, infected hosts |
-| Is our software being attacked? | Vulnerability intelligence, technical indicators |
-| Is our sector being targeted? | Ransomware activity, finished intelligence, news |
-| Is anyone talking about us? | Illicit community intelligence |
+The brief makes no tool calls, so it takes seconds. Regenerate it as new responses arrive. A
+follow-up chat, which can query Flashpoint again, lets the reporter dig further.
 
 ## Architecture
 
 ```
-┌──────────────┐   profile    ┌─────────────────────┐   MCP tools   ┌──────────────────────┐
-│ Streamlit UI │ ───────────▶ │  Claude (Opus 5.5)  │ ────────────▶ │ Flashpoint MCP server│
-│   or CLI     │ ◀─────────── │  via Claude API     │ ◀──────────── │ (read-only intel)    │
-└──────────────┘  brief (md)  └─────────────────────┘    results    └──────────────────────┘
+                         ┌───────────────────────────────┐
+ Reporter ──story──────▶ │ Claude (Opus 5.5) + MCP       │ ◀──tools──▶ Flashpoint MCP server
+                         │  1. investigate → intel.md    │             (read-only threat intel)
+ Residents ──form/CSV──▶ │  2. questionnaire (JSON)      │
+   (contact details      │  3. brief → brief.md          │
+    stripped first)      └───────────────────────────────┘
 ```
 
 FlashBrief can connect Claude to Flashpoint in two ways. Set `FLASHPOINT_MCP_MODE` to choose one:
 
 - **`connector`** (default): uses the Claude API's
   [MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector)
-  (`mcp_servers` + `mcp_toolset`). Anthropic's servers connect to Flashpoint and run the whole
-  tool loop inside one streamed request. The MCP URL must be reachable from the internet.
+  (`mcp_servers` + `mcp_toolset`). Anthropic connects to Flashpoint and runs the whole tool
+  loop inside one streamed request. The MCP URL must be reachable from the internet.
 - **`local`**: FlashBrief connects to the MCP server itself over streamable HTTP. It turns each
-  Flashpoint tool into a Claude tool and lets the Anthropic SDK's tool runner drive the loop.
-  Use this mode when the MCP endpoint is only reachable from your network.
+  Flashpoint tool into a Claude tool and lets the SDK's tool runner drive the loop.
 
-Claude details: `claude-opus-5-5` with adaptive thinking, `effort: high` and streaming.
-If Claude declines a request, server-side refusal fallback (`fallbacks: "default"`) retries it
-on another model, so the brief still completes.
+Claude details:
+- `claude-opus-5-5` with adaptive thinking and streaming.
+- The questionnaire comes back as structured output, validated against a Pydantic model.
+- If a request is declined, server-side refusal fallback (`fallbacks: "default"`) retries it on
+  another model so the run still completes. Security topics can occasionally trigger a refusal.
 
 ## Setup
 
@@ -69,10 +79,11 @@ cp .env.example .env   # then fill in the values below
 
 | Variable | What it is |
 |---|---|
-| `ANTHROPIC_API_KEY` | Claude API key from [platform.claude.com](https://platform.claude.com) (or run `ant auth login`) |
-| `FLASHPOINT_MCP_URL` | Flashpoint MCP endpoint from the Flashpoint User Hub |
+| `ANTHROPIC_API_KEY` | Claude API key (or run `ant auth login`) |
+| `FLASHPOINT_MCP_URL` | Flashpoint MCP endpoint, from the Flashpoint User Hub |
 | `FLASHPOINT_API_TOKEN` | Flashpoint API token, sent as a Bearer token |
 | `FLASHPOINT_MCP_MODE` | `connector` (default) or `local` |
+| `NEWSROOM_PASSWORD` | Locks the newsroom view when the app is public. Set this if residents can reach it. |
 
 ## Usage
 
@@ -82,38 +93,46 @@ cp .env.example .env   # then fill in the values below
 streamlit run app.py
 ```
 
+- Newsroom view: `http://localhost:8501/`. Create a story (a fictional example is pre-filled), then
+  work through the **Flashpoint intel**, **Residents** and **Brief** tabs.
+- Resident form: `http://localhost:8501/?story=<slug>`. Share this link with readers.
+
 **CLI**
 
 ```bash
-# Full brief for an organization profile
-python -m flashbrief.cli brief profiles/example_org.yaml --days 30 -o brief.md
-
-# Ad-hoc question
-python -m flashbrief.cli ask "Which ransomware groups targeted US colleges in the last 30 days?"
+python -m flashbrief.cli new examples/school_district_outage.yaml
+python -m flashbrief.cli investigate example-valley-schools-network-outage
+python -m flashbrief.cli questionnaire example-valley-schools-network-outage
+python -m flashbrief.cli import-responses example-valley-schools-network-outage examples/sample_responses.csv
+python -m flashbrief.cli brief example-valley-schools-network-outage
 ```
 
-To profile your own organization, copy `profiles/example_org.yaml` and edit it.
+To try the resident and brief steps without Flashpoint access, skip `investigate`. The brief
+will note that the intel is missing.
+
+## Privacy and newsroom ethics
+
+- The Flashpoint MCP server is read-only.
+- Claude is told never to reproduce leaked personal data or credentials, and never to link to
+  leak sites. It reports scale and type only.
+- Resident names, emails and phone numbers are stripped before anything reaches Claude. They
+  appear only in the newsroom's raw-responses table.
+- Story data lives in `stories/`, which is git-ignored.
+- The brief labels resident input as a self-selected sample, not a poll.
 
 ## Project layout
 
 ```
-app.py                  Streamlit UI (live tool-call feed, brief, follow-up chat)
-flashbrief/agent.py     Claude + Flashpoint MCP agent (connector and local modes)
-flashbrief/prompts.py   Analyst system prompt and brief template
+app.py                  Streamlit newsroom view + public resident form
+flashbrief/agent.py     Claude + Flashpoint MCP (connector and local modes)
+flashbrief/prompts.py   Newsroom system prompt and task prompts
+flashbrief/store.py     Per-story storage, CSV import, PII stripping
 flashbrief/cli.py       Command-line interface
-flashbrief/config.py    Environment-based settings
-profiles/               Example organization profiles
+examples/               Fictional example story and resident responses
 ```
-
-## Safety
-
-- The Flashpoint MCP server is read-only, so FlashBrief cannot change anything in Flashpoint.
-- Claude is told to mask any passwords or secrets that appear in the results.
-- Every finding has to cite the Flashpoint data behind it. When a dataset returns nothing, Claude
-  says so instead of guessing.
 
 ## What's next
 
-- Scheduled weekly briefs that highlight what changed since the last one
-- Delivery by email or Slack, with ticket creation for action items
-- Multi-tenant mode, so an MSP can brief all of its small clients at once
+- Watch mode: alert the newsroom when a Flashpoint ransomware claim names a local organization
+- Multi-language questionnaires for non-English-speaking residents
+- Shared story desks for regional news collaboratives

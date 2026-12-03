@@ -1,0 +1,23 @@
+# Example story (fictional). Copy and edit for a real incident.
+title: Example Valley schools network outage
+location: Example Valley, Massachusetts
+reported_on: 2026-11-30
+summary: >
+  Example Valley Regional School District closed schools for two days after a
+  "network disruption." Parents report the student portal and payment system are
+  down. A district email mentions "suspicious activity" but does not say ransomware.
+  Social media posts claim student records were stolen.
+organizations:
+  - name: Example Valley Regional School District
+    domains: [example.org]
+  - name: Example Valley Town Hall
+    domains: [example.gov]
+known_facts:
+  - Schools closed Nov 30 and Dec 1
+  - District statement cites "suspicious activity on our network"
+  - Police and the state cybersecurity office have been notified
+open_questions:
+  - Was this ransomware, and has any group claimed it?
+  - Was student or staff data taken?
+  - When will services be restored?
+newsroom: The Example Valley Gazette
