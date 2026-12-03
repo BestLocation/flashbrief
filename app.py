@@ -226,6 +226,17 @@ with tab_early:
             if story.synthetic():
                 st.info("Showing the last saved early read below.")
     if synth := story.synthetic():
+        calls = synth.get("calls") or []
+        if calls:
+            total = sum(c["usd"] for c in calls)
+            with st.expander(f"🔎 Flashpoint AI activity: {len(calls)} MCP tool calls, ≈${total:.2f} paid "
+                             "(wallet-capped)", expanded=True):
+                st.dataframe([{"Tool": c["tool"], "What": c["detail"],
+                               "Cost (USDC)": f"${c['usd']:.2f}" + (" (cached)" if c["cached"] else ""),
+                               "Seconds": c["seconds"]} for c in calls],
+                             use_container_width=True, hide_index=True)
+                st.caption("Each call is paid on-chain via x402 only after the tool succeeds, and is refused if "
+                           "it would pass the per-call or session cap. Cached calls are free to rerun.")
         st.markdown(synth["summary"])
         with st.expander("Census demographics"):
             for loc, txt in synth.get("demographics", {}).items():
@@ -298,6 +309,18 @@ with tab_check:
     if rc := story.reality():
         if story.real_summary()["fictional_demo_data"]:
             banner("demo", "The “real responses” column is <b>fictional demo data</b>.")
+        charts = [c for c in rc.get("charts", [])
+                  if len(c["categories"]) == len(c["synthetic_pct"]) == len(c["real_pct"])]
+        if charts:
+            import pandas as pd
+            cols = st.columns(len(charts))
+            for col, c in zip(cols, charts):
+                with col:
+                    st.markdown(f"**{c['title']}**")
+                    df = pd.DataFrame({"Synthetic panel": c["synthetic_pct"], "Real responses": c["real_pct"]},
+                                      index=c["categories"])
+                    st.bar_chart(df, stack=False, horizontal=True, color=["#b7791f", "#9b1c1c"], height=260)
+            st.caption("Percent of respondents. Synthetic = AI personas; real = the resident responses in tab 2.")
         icon = {"agrees": "✅ agrees", "differs": "⚠️ differs", "not enough data": "➖ not enough data"}
         st.dataframe([{"Topic": r["topic"], "Synthetic panel": r["synthetic_panel"], "Real responses": r["real_responses"],
                        "Public data": r["public_data"], "Verdict": icon[r["verdict"]], "Note": r["note"]}

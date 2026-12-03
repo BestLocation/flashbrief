@@ -65,8 +65,16 @@ class CheckRow(BaseModel):
     note: str                 # one short sentence a reporter can act on
 
 
+class ChartData(BaseModel):
+    title: str
+    categories: list[str]
+    synthetic_pct: list[float]   # same length as categories; percent of synthetic respondents
+    real_pct: list[float]        # same length as categories; percent of real respondents
+
+
 class RealityCheck(BaseModel):
     rows: list[CheckRow]
+    charts: list[ChartData]   # 2 to 3 choice questions both sources answered
     takeaway: str             # 2 to 3 sentences: how far to trust the synthetic panel for this story
 
 
@@ -91,6 +99,9 @@ def reality_check(agent: FlashBriefAgent, story: dict[str, Any], synthetic: dict
         "points is a difference.\n"
         "- If the synthetic panel's town mix is heavily skewed to one town, say it is not "
         "representative of the county.\n"
+        "- `charts`: 2 to 3 choice questions that BOTH the synthetic panel and the real responses "
+        "answered. Percentages must be computed from the counts above (round to 1 decimal), the "
+        "categories must be the exact answer options, and all three lists must have equal length.\n"
         "- `takeaway`: how much to trust the synthetic panel on this story, and what to do about it."
     )
     r = agent.client.beta.messages.parse(

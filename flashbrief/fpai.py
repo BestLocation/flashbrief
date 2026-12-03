@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -34,6 +35,23 @@ MAX_CALL_USD = float(os.getenv("FLASHBRIEF_MAX_CALL_USD", "0"))
 
 Log = Callable[[str], None]
 
+# Every Flashpoint AI call this process makes (or serves from cache), for the activity panel.
+CALLS: list[dict[str, Any]] = []
+
+# Prices observed from the server's x402 quotes; used only to label cached calls.
+_PRICE_HINT = {"demographics": 0.05, "tool_survey": 0.50, ("panel", "create"): 0.50,
+               ("panel", "run"): 0.10, ("panel", "status"): 0.0}
+
+
+def _hint(name: str, args: dict[str, Any]) -> float:
+    return _PRICE_HINT.get((name, args.get("action")), _PRICE_HINT.get(name, 0.0))
+
+
+def _record(name: str, args: dict[str, Any], cached: bool, usd: float, seconds: float) -> None:
+    what = args.get("action") or (args.get("location") or (args.get("brief", "")[:48]))
+    CALLS.append({"tool": name, "detail": str(what), "cached": cached, "usd": round(usd, 2),
+                  "seconds": round(seconds, 1)})
+
 
 def _text(result: Any) -> str:
     return "\n".join(getattr(c, "text", "") for c in result.content).strip()
@@ -47,9 +65,12 @@ def _cache_path(name: str, args: dict[str, Any]) -> Path:
 async def call_tool(name: str, args: dict[str, Any], log: Log = print, use_cache: bool = True,
                     timeout: float = 900) -> str:
     path = _cache_path(name, args)
+    t0 = time.time()
     if use_cache and path.exists():
         log(f"{name}: cached")
-        return json.loads(path.read_text(encoding="utf-8"))["text"]
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        _record(name, args, True, cached.get("usd", _hint(name, args)), 0.0)
+        return cached["text"]
 
     key = os.environ["FLASHPOINT_WALLET_PRIVATE_KEY"]
     _, token = wallet_login(key)
@@ -70,8 +91,10 @@ async def call_tool(name: str, args: dict[str, Any], log: Log = print, use_cache
     if result.is_error:
         raise RuntimeError(f"Flashpoint AI {name} failed: {text[:500]}")
     log(f"{name}: ok (${LEDGER.spent_usd - before:.2f}; ${LEDGER.spent_usd:.2f} of ${LEDGER.budget_usd:.2f} used)")
+    spent = LEDGER.spent_usd - before
+    _record(name, args, False, spent, time.time() - t0)
     CACHE.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"text": text}), encoding="utf-8")
+    path.write_text(json.dumps({"text": text, "usd": round(spent, 2)}), encoding="utf-8")
     return text
 
 
@@ -121,6 +144,7 @@ def synthetic_pulse(story: dict[str, Any], questionnaire: dict[str, Any], towns:
 
 
 async def _pulse(story, questionnaire, towns, n, log) -> dict[str, Any]:
+    first_call = len(CALLS)
     state_towns = [f"{t}, Massachusetts" for t in towns]
     demo_texts = {}
     for loc in state_towns:
@@ -175,4 +199,5 @@ async def _pulse(story, questionnaire, towns, n, log) -> dict[str, Any]:
                   "or pay for respondents."),
         "survey_id": survey_id, "conversation_id": conv}, log))
     return {"survey_id": survey_id, "panel_id": panel_id, "job_id": job_id,
+            "calls": [c for c in CALLS[first_call:] if c["detail"] != "status" or not c["cached"]],
             "demographics": demo_texts, "summary": _find(summary, "final_text") or json.dumps(summary)[:4000]}
