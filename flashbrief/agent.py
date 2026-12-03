@@ -108,9 +108,10 @@ class FlashBriefAgent:
         return q
 
     def brief(self, story: dict[str, Any], intel: str | None, responses: list[dict[str, Any]],
-              on_event: EventHandler = _noop, synthetic: dict[str, Any] | None = None) -> AgentResult:
+              on_event: EventHandler = _noop, synthetic: dict[str, Any] | None = None,
+              facts: str = "(none)", reality: dict[str, Any] | None = None) -> AgentResult:
         """Combine intel, Census/synthetic panel and resident responses into a reporter's brief."""
-        messages = [{"role": "user", "content": prompts.brief_prompt(story, intel, responses, synthetic)}]
+        messages = [{"role": "user", "content": prompts.brief_prompt(story, intel, responses, synthetic, facts, reality)}]
         return self._stream(messages, on_event, use_mcp=False, effort="medium")
 
     def ask(self, question: str, history: list[dict[str, Any]],

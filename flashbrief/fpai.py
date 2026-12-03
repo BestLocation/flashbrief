@@ -21,10 +21,12 @@ from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from .flashpoint_ai import MCP_URL, PayingAsyncClient, SpendLedger, wallet_login
+from .flashpoint_ai import MCP_URL, PayingAsyncClient, SpendLedger, SpendLimitError, wallet_login
 
 load_dotenv()
-CACHE = Path(__file__).resolve().parent.parent / "stories" / ".fpai_cache"
+from .store import ROOT
+
+CACHE = ROOT / ".fpai_cache"
 
 # One process-wide ledger, so the $ cap covers every call made while the app runs.
 LEDGER = SpendLedger(budget_usd=float(os.getenv("FLASHBRIEF_BUDGET_USD", "0")))
@@ -52,12 +54,18 @@ async def call_tool(name: str, args: dict[str, Any], log: Log = print, use_cache
     key = os.environ["FLASHPOINT_WALLET_PRIVATE_KEY"]
     _, token = wallet_login(key)
     before = LEDGER.spent_usd
-    async with PayingAsyncClient(key, LEDGER, MAX_CALL_USD, headers={"Authorization": f"Bearer {token}"},
-                                 timeout=timeout) as http:
-        async with streamable_http_client(MCP_URL, http_client=http) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(name, args)
+    try:
+        async with PayingAsyncClient(key, LEDGER, MAX_CALL_USD, headers={"Authorization": f"Bearer {token}"},
+                                     timeout=timeout) as http:
+            async with streamable_http_client(MCP_URL, http_client=http) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool(name, args)
+    except BaseExceptionGroup as eg:  # surface the real cause, e.g. the spend cap
+        for e in eg.exceptions:
+            if isinstance(e, SpendLimitError):
+                raise e from None
+        raise RuntimeError("; ".join(str(e)[:200] for e in eg.exceptions)) from None
     text = _text(result)
     if result.is_error:
         raise RuntimeError(f"Flashpoint AI {name} failed: {text[:500]}")

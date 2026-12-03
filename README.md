@@ -12,6 +12,8 @@ Built for the Flashpoint AI Hackathon (Dec 1–3, 2026) with the **Claude API** 
 
 ## How it works
 
+0. **One-box intake.** Paste a story, notes or a one-line idea; Claude sets up the story (title, towns,
+   known facts, open questions). No YAML needed.
 1. **Early read (Flashpoint AI).** For the towns a story affects, FlashBrief pulls Census demographics
    (`demographics`), builds the questionnaire as a survey (`tool_survey`), creates a synthetic panel
    modeled on those demographics and runs it through the survey (`panel`), then summarizes the results.
@@ -20,9 +22,16 @@ Built for the Flashpoint AI Hackathon (Dec 1–3, 2026) with the **Claude API** 
 2. **Ask real residents.** Claude drafts a neutral questionnaire (the first question is always the
    resident's town). Share it as a hosted form link, or import a Google Forms CSV. Names and contact
    details are stripped before anything reaches Claude.
-3. **Quick brief.** Claude writes: the story in 30 seconds, confirmed vs. claimed, what residents say
+3. **Reality check.** Claude lines the synthetic panel up against real responses and public Census data,
+   row by row (agrees / differs / not enough data), using only numbers in those sources, and says how far
+   to trust the panel for this story. Add a free `CENSUS_API_KEY` to include home-heating-fuel shares by town.
+4. **Quick brief.** Claude writes: the story in 30 seconds, confirmed vs. claimed, what residents say
    (with counts by town), the labeled synthetic early read, leads to chase, questions for officials,
-   a reader service box, and ethics flags. Regenerate as responses arrive.
+   a reader service box, and ethics flags. Claims are marked Confirmed or Contradicted against public data
+   with a cited source. Regenerate as responses arrive.
+
+The resident form has an English/Spanish switch (Claude translates the questionnaire; answers are
+stored in English so counts tally). Fictional demo responses are tagged and every output says so.
 
 Every Flashpoint AI call is paid in USDC on Base from a wallet via the x402 protocol, with a hard cap
 per call and per session (`FLASHBRIEF_MAX_CALL_USD`, `FLASHBRIEF_BUDGET_USD`). Results are cached in
@@ -43,6 +52,8 @@ cp .env.example .env    # then fill in the values
 | `FLASHPOINT_MCP_URL` | `https://api.flashpoint.ai/mcp` |
 | `FLASHPOINT_WALLET_ADDRESS` / `FLASHPOINT_WALLET_PRIVATE_KEY` | Wallet used to sign in and pay (USDC on Base) |
 | `FLASHBRIEF_BUDGET_USD`, `FLASHBRIEF_MAX_CALL_USD` | Spending caps; calls that would exceed them are refused |
+| `CENSUS_API_KEY` | Optional, free from census.gov: adds heating-fuel shares by town to the reality check |
+| `FLASHBRIEF_STORIES` | Optional folder for story data (use a short path on Windows) |
 | `NEWSROOM_PASSWORD` | Locks the newsroom view when the app is public |
 
 Never commit `.env`. Use a wallet with only a small balance.

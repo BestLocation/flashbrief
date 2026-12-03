@@ -13,14 +13,31 @@ from pathlib import Path
 import streamlit as st
 import yaml
 
-from flashbrief import FlashBriefAgent, Story
+from flashbrief import FlashBriefAgent, Story, analysis, facts
 from flashbrief.config import newsroom
 
 NEWSROOM = newsroom()
 st.set_page_config(page_title=f"FlashBrief · {NEWSROOM['name']}", page_icon="📰", layout="wide")
 PROTOTYPE_NOTE = (f"Hackathon prototype built for {NEWSROOM['name']}'s newsroom. "
                   f"Not affiliated with or endorsed by {NEWSROOM['name']}.")
-EXAMPLE = Path(__file__).parent / "examples" / "winter_heating_costs.yaml"
+EXAMPLES = Path(__file__).parent / "examples"
+EXAMPLE = EXAMPLES / "winter_heating_costs.yaml"
+DEMO_CSV = EXAMPLES / "heating_demo_responses_FICTIONAL.csv"
+ACCENT = "#9b1c1c"
+
+st.markdown(f"""
+<style>
+h1, h2, h3 {{ font-family: Georgia, 'Times New Roman', serif !important; letter-spacing: -0.01em; }}
+h1 {{ border-bottom: 3px solid {ACCENT}; padding-bottom: .3rem; }}
+.stTabs [data-baseweb="tab"] {{ font-size: 1.05rem; padding: .6rem 1.1rem; }}
+.stTabs [aria-selected="true"] {{ color: {ACCENT} !important; }}
+div[data-testid="stMetric"] {{ background: #f7f4ef; border-radius: 8px; padding: .6rem .9rem; }}
+.fb-synthetic {{ border-left: 5px solid #b7791f; background: #fff8e6; padding: .6rem 1rem;
+  border-radius: 4px; margin: .5rem 0 1rem; }}
+.fb-demo {{ border-left: 5px solid #2b6cb0; background: #ebf4ff; padding: .6rem 1rem;
+  border-radius: 4px; margin: .5rem 0 1rem; }}
+</style>
+""", unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -29,7 +46,7 @@ def get_agent() -> FlashBriefAgent:
 
 
 def live(call):
-    """Run an agent call, showing Flashpoint tool calls in a status box and streaming text."""
+    """Run an agent call, showing progress in a status box and streaming text."""
     status = st.status("Working…", expanded=True)
     out = st.empty()
     buf: list[str] = []
@@ -59,34 +76,58 @@ def live(call):
     return result
 
 
+def banner(kind: str, text: str) -> None:
+    st.markdown(f'<div class="fb-{kind}">{text}</div>', unsafe_allow_html=True)
+
+
 # =================================================================== resident form
+STR = {
+    "en": {"optional": " (optional)", "choose": "Choose…", "contact": "Optional: name and email or phone if a reporter may contact you",
+           "submit": "Submit", "missing": "Please answer the required questions.",
+           "thanks": "Thank you. Your response was sent to the newsroom.", "closed": "This questionnaire isn't open yet."},
+    "es": {"optional": " (opcional)", "choose": "Elija…", "contact": "Opcional: nombre y correo o teléfono si un reportero puede contactarle",
+           "submit": "Enviar", "missing": "Por favor responda las preguntas obligatorias.",
+           "thanks": "Gracias. Su respuesta fue enviada a la redacción.", "closed": "Este cuestionario aún no está abierto."},
+}
+
+
 def resident_form(story: Story) -> None:
-    q = story.questionnaire()
-    if not q:
-        st.warning("This questionnaire isn't open yet.")
+    q_en = story.questionnaire()
+    if not q_en:
+        st.warning(STR["en"]["closed"])
         return
+    q_es = story.questionnaire("es")
+    lang = "en"
+    if q_es:
+        lang = "es" if st.radio("Language / Idioma", ["English", "Español"], horizontal=True) == "Español" else "en"
+    q = q_es if lang == "es" else q_en
+    t = STR[lang]
+
     st.caption(NEWSROOM["name"].upper())
     st.title(q["title"])
     st.write(q["intro"])
     with st.form("resident"):
-        answers = {}
-        for question in q["questions"]:
-            label = question["text"] + ("" if question["required"] else " (optional)")
-            if question["kind"] == "choice" and len(question["options"]) > 6:
-                answers[question["text"]] = st.selectbox(label, question["options"], index=None,
-                                                         placeholder="Choose…")
-            elif question["kind"] == "choice" and question["options"]:
-                answers[question["text"]] = st.radio(label, question["options"], index=None)
+        answers: dict[str, str] = {}
+        for shown, original in zip(q["questions"], q_en["questions"]):
+            label = shown["text"] + ("" if shown["required"] else t["optional"])
+            if shown["kind"] == "choice" and len(shown["options"]) > 6:
+                value = st.selectbox(label, shown["options"], index=None, placeholder=t["choose"])
+            elif shown["kind"] == "choice" and shown["options"]:
+                value = st.radio(label, shown["options"], index=None)
             else:
-                answers[question["text"]] = st.text_area(label, height=80)
-        contact = st.text_input("Optional: name and email or phone if a reporter may contact you")
-        if st.form_submit_button("Submit", type="primary"):
-            missing = [k for k, qq in zip(answers, q["questions"]) if qq["required"] and not answers[k]]
+                value = st.text_area(label, height=80)
+            # Always store the English question and option, so answers tally across languages.
+            if value and shown["kind"] == "choice" and shown["options"]:
+                value = original["options"][shown["options"].index(value)]
+            answers[original["text"]] = value
+        contact = st.text_input(t["contact"])
+        if st.form_submit_button(t["submit"], type="primary"):
+            missing = [k for k, qq in zip(answers, q_en["questions"]) if qq["required"] and not answers[k]]
             if missing:
-                st.error("Please answer the required questions.")
+                st.error(t["missing"])
             else:
                 story.add_response({k: v for k, v in answers.items() if v}, contact=contact.strip())
-                st.success("Thank you. Your response was sent to the newsroom.")
+                st.success(t["thanks"])
     st.caption(PROTOTYPE_NOTE)
 
 
@@ -107,20 +148,40 @@ if _password and not st.session_state.get("authed"):
         st.rerun()
     st.stop()
 
+agent = get_agent()
+
 with st.sidebar:
     st.header("📰 Stories")
     stories = Story.all()
     choice = st.selectbox("Open story", [s.slug for s in stories], index=None,
                           placeholder="Select a story…")
-    with st.expander("New story", expanded=not stories):
-        draft = st.text_area("Story details (YAML)", EXAMPLE.read_text(), height=360)
-        if st.button("Create story", use_container_width=True):
+    with st.expander("➕ New story", expanded=not stories):
+        idea = st.text_area("Paste a story, notes, or a one-line idea", height=160,
+                            placeholder="e.g. Heating oil prices are up and fuel assistance applications "
+                                        "doubled in Pittsfield and North Adams…")
+        if st.button("Create story from this", type="primary", use_container_width=True, disabled=not idea.strip()):
             try:
-                created = Story.create(yaml.safe_load(draft))
-                st.success(f"Created {created.slug}")
+                with st.spinner("Reading your notes…"):
+                    d = analysis.draft_story(agent, idea)
+                created = Story.create({**d.model_dump(), "reported_on": str(__import__("datetime").date.today())})
+                st.session_state["open_slug"] = created.slug
                 st.rerun()
             except Exception as e:
-                st.error(f"Could not create story: {e}")
+                st.error(f"Could not create the story: {e}")
+        with st.expander("Advanced: paste YAML"):
+            draft = st.text_area("Story details (YAML)", EXAMPLE.read_text(encoding="utf-8"), height=260)
+            if st.button("Create from YAML", use_container_width=True):
+                try:
+                    created = Story.create(yaml.safe_load(draft))
+                    st.session_state["open_slug"] = created.slug
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Could not create story: {e}")
+    cap_total = float(os.getenv("FLASHBRIEF_BUDGET_USD", "0"))
+    st.caption(f"Flashpoint AI spend cap: ${cap_total:.2f} per session "
+               f"(${float(os.getenv('FLASHBRIEF_MAX_CALL_USD', '0')):.2f} per call).")
+
+choice = choice or st.session_state.get("open_slug")
 
 st.title(f"FlashBrief for {NEWSROOM['name']}")
 st.caption(f"Audience research for local stories in {NEWSROOM['coverage_area']}: Census data, a synthetic "
@@ -128,33 +189,42 @@ st.caption(f"Audience research for local stories in {NEWSROOM['coverage_area']}:
            f"{PROTOTYPE_NOTE}")
 
 if not choice:
-    st.info("Create or select a story in the sidebar. A fictional example is pre-filled.")
+    st.info("Open a story in the sidebar, or paste a story idea under **New story** and FlashBrief "
+            "will set it up for you.")
     st.stop()
 
 story = Story(choice)
 details = story.details()
-agent = get_agent()
+story_towns = details.get("towns") or ["Pittsfield", "North Adams", "Great Barrington"]
 
 st.subheader(details.get("title", choice))
 st.write(details.get("summary", ""))
+st.caption("Towns: " + ", ".join(story_towns))
 
-tab_intel, tab_res, tab_brief = st.tabs(["1 · Early read (synthetic)", "2 · Residents", "3 · Brief"])
+tab_early, tab_res, tab_check, tab_brief = st.tabs(
+    ["1 · Early read", "2 · Residents", "3 · Reality check", "4 · Brief"])
 
-with tab_intel:
-    st.warning("Synthetic panel: AI-generated personas modeled on Census data. This is an early "
-               "read to test the questions, **not real residents**.")
+# ------------------------------------------------------------------ 1. early read
+with tab_early:
+    banner("synthetic", "<b>Synthetic panel.</b> AI-generated personas modeled on Census data. "
+                        "An early read to test the questions — <b>not real residents</b>.")
     q0 = story.questionnaire()
-    towns = st.text_input("Towns for Census data", "Pittsfield, North Adams, Great Barrington")
-    st.caption("Flashpoint AI calls are paid in USDC from a capped wallet "
-               f"(${os.getenv('FLASHBRIEF_BUDGET_USD', '0')} total, "
-               f"${os.getenv('FLASHBRIEF_MAX_CALL_USD', '0')} per call). Needs a questionnaire (tab 2).")
+    towns_text = st.text_input("Towns for Census data", ", ".join(story_towns))
+    n_resp = st.slider("Synthetic respondents", 10, 50, 20, step=5)
+    st.caption("Each paid Flashpoint AI call is billed in USDC from a capped wallet. Results are cached, "
+               "so rerunning the same story is free. Needs a questionnaire (tab 2).")
     if st.button("Run Census + synthetic panel", type="primary", disabled=not q0):
         from flashbrief import fpai
-        with st.status("Running on Flashpoint AI (a few minutes)…", expanded=True) as status:
-            data = fpai.synthetic_pulse(details, q0, [t.strip() for t in towns.split(",") if t.strip()],
-                                        log=lambda m: st.write(m))
-            story.save_synthetic(data)
-            status.update(label=f"Done. Spent ${fpai.LEDGER.spent_usd:.2f} this session.", state="complete")
+        try:
+            with st.status("Running on Flashpoint AI…", expanded=True) as status:
+                data = fpai.synthetic_pulse(details, q0, [t.strip() for t in towns_text.split(",") if t.strip()],
+                                            n_resp, log=lambda m: st.write(m))
+                story.save_synthetic(data)
+                status.update(label=f"Done. Spent ${fpai.LEDGER.spent_usd:.2f} this session.", state="complete")
+        except Exception as e:
+            st.error(f"The Flashpoint AI run did not complete: {e}")
+            if story.synthetic():
+                st.info("Showing the last saved early read below.")
     if synth := story.synthetic():
         st.markdown(synth["summary"])
         with st.expander("Census demographics"):
@@ -162,6 +232,7 @@ with tab_intel:
                 st.markdown(f"**{loc}**")
                 st.code(txt[:3000])
 
+# ------------------------------------------------------------------ 2. residents
 with tab_res:
     q = story.questionnaire()
     left, right = st.columns([3, 2])
@@ -173,8 +244,16 @@ with tab_res:
         if q:
             st.markdown(f"**{q['title']}**\n\n{q['intro']}")
             for i, question in enumerate(q["questions"], 1):
-                opts = f" — _{' / '.join(question['options'])}_" if question["options"] else ""
+                opts = f" — _{' / '.join(question['options'][:6])}{'…' if len(question['options']) > 6 else ''}_" \
+                    if question["options"] else ""
                 st.markdown(f"{i}. {question['text']}{opts}")
+            es = story.questionnaire("es")
+            if st.button("Add Spanish version" if not es else "Redo Spanish version"):
+                with st.spinner("Traduciendo…"):
+                    story.save_questionnaire_lang(analysis.translate(agent, q).model_dump(), "es")
+                st.rerun()
+            if es:
+                st.success("Spanish version ready. Residents get a language switch on the form.")
             st.info(f"Share this link with readers: `?story={story.slug}` (append to this app's URL)")
     with right:
         responses = story.responses()
@@ -185,17 +264,55 @@ with tab_res:
             n = story.import_csv(upload.getvalue().decode("utf-8-sig"))
             st.success(f"Imported {n} responses")
             st.rerun()
+        if q and DEMO_CSV.exists() and not responses and story.slug.startswith("winter-heating"):
+            if st.button("Load 16 FICTIONAL demo responses"):
+                story.add_demo_responses(DEMO_CSV.read_text(encoding="utf-8"))
+                st.rerun()
     if responses:
+        if all(r.get("source") == "demo" for r in responses):
+            banner("demo", "<b>These responses are fictional demo data</b>, loaded to show the workflow.")
         with st.expander("Raw responses (contact details are visible only here, never sent to Claude)"):
             st.dataframe([{"#": i, **r["answers"], "contact": r.get("contact", "")}
                           for i, r in enumerate(responses, 1)], use_container_width=True)
 
+# ------------------------------------------------------------------ 3. reality check
+with tab_check:
+    st.write("How far can the synthetic panel be trusted for this story? Claude lines it up against "
+             "real resident responses and public Census data, using only numbers in those sources.")
+    pack = facts.fact_pack(story_towns, story.synthetic())
+    src = "; ".join(pack["sources"]) or "none yet"
+    st.caption(f"Public data available: {src}." + ("" if facts.census_key() else
+               " Add a free `CENSUS_API_KEY` to .env to include home-heating-fuel shares by town."))
+    synth = story.synthetic()
+    n_real = len(story.responses())
+    ready = bool(synth) and n_real > 0
+    if not ready:
+        st.info("Run the early read (tab 1) and add resident responses (tab 2) first.")
+    if st.button("Run reality check", type="primary", disabled=not ready):
+        with st.spinner("Comparing sources…"):
+            try:
+                rc = analysis.reality_check(agent, details, synth, story.real_summary(), facts.fact_text(pack))
+                story.save_reality(rc.model_dump())
+            except Exception as e:
+                st.error(f"Reality check failed: {e}")
+    if rc := story.reality():
+        if story.real_summary()["fictional_demo_data"]:
+            banner("demo", "The “real responses” column is <b>fictional demo data</b>.")
+        icon = {"agrees": "✅ agrees", "differs": "⚠️ differs", "not enough data": "➖ not enough data"}
+        st.dataframe([{"Topic": r["topic"], "Synthetic panel": r["synthetic_panel"], "Real responses": r["real_responses"],
+                       "Public data": r["public_data"], "Verdict": icon[r["verdict"]], "Note": r["note"]}
+                      for r in rc["rows"]], use_container_width=True, hide_index=True)
+        st.markdown(f"**Takeaway.** {rc['takeaway']}")
+
+# ------------------------------------------------------------------ 4. brief
 with tab_brief:
-    have = f"{'✅' if story.synthetic() else '⚠️ no'} synthetic early read · {len(story.responses())} resident responses"
-    st.write(have)
+    st.write(f"{'✅' if story.synthetic() else '⚠️ no'} early read · {len(story.responses())} resident responses · "
+             f"{'✅' if story.reality() else '⚠️ no'} reality check")
     if st.button("Generate brief", type="primary"):
+        pack = facts.fact_pack(story_towns, story.synthetic())
         result = live(lambda cb: agent.brief(details, story.intel(), story.responses_for_claude(),
-                                             on_event=cb, synthetic=story.synthetic()))
+                                             on_event=cb, synthetic=story.synthetic(),
+                                             facts=facts.fact_text(pack), reality=story.reality()))
         story.save_brief(result.text)
         st.session_state[f"history:{story.slug}"] = result.history
     if brief := story.brief():
@@ -209,7 +326,7 @@ with tab_brief:
             {"role": "user", "content": "Here is the current brief for this story:\n\n" + brief},
             {"role": "assistant", "content": "Understood. What would you like to dig into?"},
         ]
-        if question := st.chat_input("e.g. Has this ransomware group leaked data from other schools?"):
+        if question := st.chat_input("e.g. Which towns should we send a reporter to first?"):
             st.chat_message("user").markdown(question)
             with st.chat_message("assistant"):
                 result = live(lambda cb: agent.ask(question, history, on_event=cb))

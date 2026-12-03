@@ -55,8 +55,8 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name, help=help_).add_argument("slug")
     p = sub.add_parser("pulse", help="Census demographics + synthetic panel via Flashpoint AI (paid, capped)")
     p.add_argument("slug")
-    p.add_argument("--towns", default="Pittsfield,North Adams,Great Barrington",
-                   help="comma-separated towns to pull Census data for")
+    p.add_argument("--towns", default=None,
+                   help="comma-separated towns to pull Census data for (default: the story's towns)")
     p.add_argument("--respondents", type=int, default=20)
     p = sub.add_parser("import-responses", help="import resident responses from a CSV export")
     p.add_argument("slug")
@@ -87,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         q = story.questionnaire()
         if not q:
             raise SystemExit("Run `questionnaire` first so there is a survey to build.")
-        result = fpai.synthetic_pulse(story.details(), q, [t.strip() for t in args.towns.split(",")],
+        result = fpai.synthetic_pulse(story.details(), q, [t.strip() for t in (args.towns.split(",") if args.towns else
+                                                   story.details().get("towns") or ["Pittsfield"])],
                                       args.respondents, log=lambda m: print(f"[{m}]", file=sys.stderr))
         story.save_synthetic(result)
         print(result["summary"])
