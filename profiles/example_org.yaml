@@ -1,0 +1,23 @@
+# Example organization profile. Copy this file and edit it for your own org.
+name: Example Valley Community College
+sector: Higher education
+region: Massachusetts, USA
+size: ~4,000 students, 450 staff
+domains:
+  - example.edu
+  - mail.example.edu
+brands:
+  - EVCC
+  - Example Valley CC
+tech_stack:
+  - Microsoft 365 / Entra ID
+  - Ellucian Banner
+  - Canvas LMS
+  - Fortinet FortiGate VPN
+  - VMware ESXi 7
+  - Windows Server 2019
+  - WordPress
+security_team: 3-person IT team, no dedicated security analyst
+concerns:
+  - Phishing against students and staff
+  - Ransomware hitting student records
