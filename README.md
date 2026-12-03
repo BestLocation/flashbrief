@@ -25,6 +25,10 @@ Built for the Flashpoint AI Hackathon (Dec 1–3, 2026) with the **Claude API** 
 3. **Reality check.** Claude lines the synthetic panel up against real responses and public Census data,
    row by row (agrees / differs / not enough data), using only numbers in those sources, and says how far
    to trust the panel for this story. Add a free `CENSUS_API_KEY` to include home-heating-fuel shares by town.
+   **Calibration:** re-weights the synthetic respondents (raking) so their town mix matches a target
+   (the real responses, an equal split, or custom shares), then scores whether the panel moved closer to the
+   real answers. It reports towns the panel has no one in, caps weights at 4x, and shows the effective sample
+   size, so it never overstates precision. Needs the panel's individual answers (one cached call, about $0.50).
 4. **Quick brief.** Claude writes: the story in 30 seconds, confirmed vs. claimed, what residents say
    (with counts by town), the labeled synthetic early read, leads to chase, questions for officials,
    a reader service box, and ethics flags. Claims are marked Confirmed or Contradicted against public data
@@ -70,6 +74,7 @@ python -m flashbrief.cli new examples/winter_heating_costs.yaml
 python -m flashbrief.cli questionnaire winter-heating-costs-in-berkshire-county
 python -m flashbrief.cli pulse winter-heating-costs-in-berkshire-county      # paid, capped
 python -m flashbrief.cli brief winter-heating-costs-in-berkshire-county
+python -m pytest tests                                                       # calibration math tests
 python -m flashbrief.fpai_tools                                              # list Flashpoint AI tools (free)
 ```
 
@@ -86,6 +91,7 @@ python -m flashbrief.fpai_tools                                              # l
 app.py                    Streamlit newsroom view + public resident form
 flashbrief/fpai.py        Capped calls to Flashpoint AI: demographics, survey, synthetic panel
 flashbrief/flashpoint_ai.py  Wallet sign-in and x402 payments with spend ledger
+flashbrief/calibrate.py   Raking-based calibration of the synthetic panel (pure Python, tested)
 flashbrief/fpai_tools.py  Lists the server's tools (docs/flashpoint-ai-tools.md)
 flashbrief/agent.py       Claude: questionnaire and brief
 flashbrief/prompts.py     Prompts (newsroom settings come from newsroom.yaml)

@@ -201,3 +201,25 @@ async def _pulse(story, questionnaire, towns, n, log) -> dict[str, Any]:
     return {"survey_id": survey_id, "panel_id": panel_id, "job_id": job_id,
             "calls": [c for c in CALLS[first_call:] if c["detail"] != "status" or not c["cached"]],
             "demographics": demo_texts, "summary": _find(summary, "final_text") or json.dumps(summary)[:4000]}
+
+
+def export_synthetic_rows(survey_id: str, panel_id: str, questions: list[str],
+                          log: Log = print) -> list[dict[str, str]]:
+    """Respondent-level synthetic answers (one dict per persona), needed for calibration.
+
+    One paid tool_survey call (about $0.50). Cached, so it is only paid once per survey and panel.
+    """
+    from .calibrate import parse_csv_rows
+    brief = (f"For survey {survey_id}, return every response from the SYNTHETIC panel {panel_id} as a single "
+             "CSV inside one code block: one row per respondent, one column per question, using exactly "
+             "these question texts as the header row, in this order:\n" + "\n".join(questions) +
+             "\nReturn only the code block, no analysis. Do not recruit or pay for respondents.")
+    text = asyncio.run(call_tool("tool_survey", {"brief": brief, "survey_id": survey_id}, log))
+    try:
+        text = json.loads(text)["result"]["final_text"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        pass
+    rows = parse_csv_rows(text, questions)
+    if not rows:
+        raise RuntimeError("Flashpoint did not return a respondent table I could read.")
+    return rows

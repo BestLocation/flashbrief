@@ -99,6 +99,21 @@ class Story:
     def save_synthetic(self, data: dict[str, Any]) -> None:
         (self.dir / "synthetic.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+    def calibration(self) -> dict[str, Any] | None:
+        raw = self._read("calibration.json")
+        return json.loads(raw) if raw else None
+
+    def save_calibration(self, data: dict[str, Any]) -> None:
+        (self.dir / "calibration.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def synthetic_rows(self) -> list[dict[str, str]] | None:
+        raw = self._read("synthetic_rows.json")
+        return json.loads(raw) if raw else None
+
+    def save_synthetic_rows(self, rows: list[dict[str, str]]) -> None:
+        (self.dir / "synthetic_rows.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False),
+                                                      encoding="utf-8")
+
     def questionnaire(self, lang: str = "en") -> dict[str, Any] | None:
         raw = self._read("questionnaire.json" if lang == "en" else f"questionnaire_{lang}.json")
         return json.loads(raw) if raw else None

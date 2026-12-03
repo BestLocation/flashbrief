@@ -327,6 +327,87 @@ with tab_check:
                       for r in rc["rows"]], use_container_width=True, hide_index=True)
         st.markdown(f"**Takeaway.** {rc['takeaway']}")
 
+    # ---- calibration
+    st.divider()
+    st.subheader("Calibrate the synthetic panel")
+    st.write("Re-weight the synthetic respondents so their town mix matches a target, then see whether "
+             "that moves the panel closer to the real responses. Free to run; it needs the panel's "
+             "individual answers (one cached Flashpoint call).")
+    rows_syn = story.synthetic_rows()
+    if not rows_syn:
+        can_fetch = bool(synth) and bool(story.questionnaire())
+        st.caption("Fetching the panel's individual answers is one paid Flashpoint AI call (about $0.50 USDC, "
+                   f"cached afterwards). Spend cap now: ${os.getenv('FLASHBRIEF_BUDGET_USD', '0')} per session, "
+                   f"${os.getenv('FLASHBRIEF_MAX_CALL_USD', '0')} per call.")
+        if st.button("Fetch individual synthetic answers (paid, ≈$0.50)", disabled=not can_fetch):
+            from flashbrief import fpai
+            try:
+                with st.spinner("Asking Flashpoint AI for the panel's responses…"):
+                    got = fpai.export_synthetic_rows(synth["survey_id"], synth["panel_id"],
+                                                     [x["text"] for x in story.questionnaire()["questions"]])
+                    story.save_synthetic_rows(got)
+                st.rerun()
+            except Exception as e:
+                st.error(f"Could not fetch the panel's answers: {e}")
+    else:
+        from flashbrief import calibrate as cal_mod
+        real_sum = story.real_summary()
+        real_towns = real_sum["choice_questions"].get(cal_mod.TOWN_QUESTION, {})
+        mode = st.radio("Target town mix", ["Match the real responses", "Equal across the story's towns",
+                                            "Custom percentages"], horizontal=True)
+        all_towns = sorted({r.get(cal_mod.TOWN_QUESTION) for r in rows_syn if r.get(cal_mod.TOWN_QUESTION)}
+                           | set(real_towns) | set(story_towns))
+        if mode == "Match the real responses":
+            target = cal_mod.target_from_counts(real_towns)
+        elif mode == "Equal across the story's towns":
+            target = cal_mod.target_from_counts({t: 1 for t in story_towns})
+        else:
+            cols = st.columns(min(4, len(story_towns)))
+            custom = {t: cols[i % len(cols)].number_input(f"{t} %", 0.0, 100.0, round(100 / len(story_towns), 1),
+                                                          key=f"tgt-{t}") for i, t in enumerate(story_towns)}
+            target = cal_mod.target_from_counts(custom)
+        if not target:
+            st.info("No target town mix yet; add real responses or pick another option.")
+        else:
+            res = cal_mod.calibrate(rows_syn, target, cal_mod.real_dists_from_summary(real_sum),
+                                    [x["text"] for x in story.questionnaire()["questions"]
+                                     if x["kind"] == "choice" and x["text"] != cal_mod.TOWN_QUESTION])
+            story.save_calibration({"target_mode": mode, "n": res.n, "effective_n": round(res.effective_n, 1),
+                                    "uncovered_towns": res.uncovered_towns, "warnings": res.warnings,
+                                    "gap_to_real_before_pp": res.mae_before, "gap_to_real_after_pp": res.mae_after,
+                                    "real_data_is_fictional_demo": real_sum["fictional_demo_data"]})
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Synthetic respondents", res.n, f"acts like {res.effective_n:.1f} after weighting",
+                      delta_color="off")
+            if res.mae_before is not None:
+                m2.metric("Average gap to real answers", f"{res.mae_after:.1f} pts",
+                          f"{res.mae_after - res.mae_before:+.1f} pts vs uncalibrated", delta_color="inverse")
+                m3.metric("Before calibration", f"{res.mae_before:.1f} pts")
+            for w in res.warnings:
+                st.warning(w)
+            import pandas as pd
+            tw = sorted(set(res.town_before) | set(res.target_shares))
+            st.markdown("**Town mix (percent of respondents)**")
+            st.bar_chart(pd.DataFrame({"Synthetic, uncalibrated": [res.town_before.get(t, 0) for t in tw],
+                                       "Synthetic, calibrated": [res.town_after.get(t, 0) for t in tw],
+                                       "Target": [100 * res.target_shares.get(t, 0) for t in tw]}, index=tw),
+                         stack=False, color=["#b7791f", "#2b6cb0", "#718096"], height=280)
+            st.dataframe([{"Question": q["question"],
+                           "Gap to real before (pts)": round(q["gap_before"], 1) if "gap_before" in q else None,
+                           "Gap to real after (pts)": round(q["gap_after"], 1) if "gap_after" in q else None,
+                           "Calibrated panel": ", ".join(f"{k} {v:.0f}%" for k, v in
+                                                          sorted(q["after"].items(), key=lambda kv: -kv[1]))}
+                          for q in res.questions], use_container_width=True, hide_index=True)
+            if res.mae_before is not None:
+                verdict = ("Calibration moved the panel closer to the real responses."
+                           if res.mae_after < res.mae_before - 0.5 else
+                           "Calibration did not meaningfully help: the panel's gaps are not mainly about town mix."
+                           if abs(res.mae_after - res.mae_before) <= 0.5 else
+                           "Calibration made the panel less like the real responses.")
+                st.markdown(f"**Result.** {verdict}")
+            st.caption("Weights are capped at 4x. Towns with no synthetic respondents cannot be fixed. "
+                       "Real responses are a small self-selected sample, so this is a sanity check, not proof.")
+
 # ------------------------------------------------------------------ 4. brief
 with tab_brief:
     st.write(f"{'✅' if story.synthetic() else '⚠️ no'} early read · {len(story.responses())} resident responses · "
@@ -335,7 +416,9 @@ with tab_brief:
         pack = facts.fact_pack(story_towns, story.synthetic())
         result = live(lambda cb: agent.brief(details, story.intel(), story.responses_for_claude(),
                                              on_event=cb, synthetic=story.synthetic(),
-                                             facts=facts.fact_text(pack), reality=story.reality()))
+                                             facts=facts.fact_text(pack),
+                                             reality={**(story.reality() or {}), "calibration": story.calibration()}
+                                             if story.reality() else None))
         story.save_brief(result.text)
         st.session_state[f"history:{story.slug}"] = result.history
     if brief := story.brief():
