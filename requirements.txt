@@ -2,3 +2,5 @@ anthropic[mcp]>=2.16
 streamlit>=1.40
 pyyaml>=6.0
 python-dotenv>=1.0
+eth-account>=0.13
+x402[evm]>=2.30
