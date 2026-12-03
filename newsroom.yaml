@@ -38,7 +38,7 @@ towns:
   - West Stockbridge
   - Williamstown
   - Windsor
-# Kinds of local institutions whose incidents matter most to readers.
+# Kinds of local institutions readers care about most.
 institution_types:
   - town and city governments
   - public school districts and regional school districts
@@ -49,6 +49,5 @@ institution_types:
   - major local employers and cultural institutions
 # Massachusetts-specific reporting resources, used for leads and the reader service box.
 state_resources:
-  - "Massachusetts data breach notification law (M.G.L. c. 93H): organizations must notify the Attorney General and the Office of Consumer Affairs and Business Regulation (OCABR), which publishes data breach notification reports. Check them for filings by the organization."
-  - "Massachusetts Public Records Law (M.G.L. c. 66, s. 10): request incident-response contracts, insurer communications, and board or select board minutes from public bodies."
-  - "Residents: Massachusetts Attorney General's Office consumer advocacy line, OCABR identity theft guidance, FTC IdentityTheft.gov, and free credit freezes at Equifax, Experian, and TransUnion."
+  - "Massachusetts Public Records Law (M.G.L. c. 66, s. 10): request budgets, program data, contracts, and board or select board minutes from public bodies."
+  - "Residents: Mass 2-1-1 (dial 211) to find local help; fuel assistance (LIHEAP) and weatherization through the local community action agency; the Massachusetts Attorney General's consumer advocacy line for billing or utility disputes."
